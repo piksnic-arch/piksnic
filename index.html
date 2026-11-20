@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Studio · Weddings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400;6..96,500&family=Inter+Tight:wght@300;400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+
+<!-- Right side navigation -->
+<nav class="rail" aria-label="Sections">
+  <a href="#home" data-sec="home"><span>Home</span><i></i></a>
+  <a href="#calendar" data-sec="calendar"><span>Calendar</span><i></i></a>
+  <a href="#weddings" data-sec="weddings"><span>Weddings</span><i></i></a>
+  <a href="#albums" data-sec="albums"><span>Albums</span><i></i></a>
+</nav>
+
+<!-- 1 · HOME -->
+<section id="home" class="home">
+  <header class="topbar">
+    <a class="wordmark" href="#home"><b>Your</b>Studio</a>
+    <nav class="toplinks">
+      <a href="#calendar">Calendar</a><a href="#weddings">Weddings</a><a href="#weddings" data-view="clients">Clients</a><a href="#albums">Albums</a>
+    </nav>
+    <div class="topactions">
+      <button class="pill-btn ghost" data-action="upload">Upload photos</button>
+      <button class="pill-btn dark" data-action="new-wedding">New wedding</button>
+    </div>
+  </header>
+
+  <div class="mosaic" id="mosaic"></div>
+
+  <div class="home-meta">
+    <p>From enquiry to final album: every wedding, shoot, edit<br />and payment in one calm place.</p>
+    <ul>
+      <li><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg><span id="meta-shoots">7 shoots this month</span></li>
+      <li><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg><span>2 couples picking photos</span></li>
+    </ul>
+  </div>
+
+  <div class="home-hero">
+    <div class="pills">
+      <a class="pill-btn dark sm" href="#calendar">This week</a>
+      <a class="pill-btn ghost sm" href="#albums">Latest album</a>
+    </div>
+    <h1>Good morning, Vivek.<br />Three weddings need you this week.</h1>
+  </div>
+</section>
+
+<!-- 2 · CALENDAR -->
+<section id="calendar" class="calendar">
+  <div class="cal-panel">
+    <div class="cal-list" id="cal-list"></div>
+    <div class="cal-main">
+      <nav class="cal-couples" id="cal-couples"></nav>
+      <h2 class="display">December</h2>
+      <p class="cal-sub">Search your shoots</p>
+      <div class="cal-dates" id="cal-dates"></div>
+      <div class="cal-tags" id="cal-tags"></div>
+      <label class="cal-search">
+        <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg>
+        <input id="cal-q" type="search" placeholder="Search couple, venue or crew" />
+      </label>
+      <div class="cal-foot">
+        <svg class="burst" viewBox="0 0 60 60" aria-hidden="true"></svg>
+        <p>Crew get a WhatsApp reminder the evening before every shoot.<br /><span id="cal-count"></span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 · WEDDINGS & CLIENTS -->
+<section id="weddings" class="weddings">
+  <div class="w-top">
+    <div class="w-left">
+      <span class="me-av">VW</span>
+      <button class="switch" id="w-switch" aria-pressed="true" title="Show active only"><i></i></button>
+      <span class="glass-pill" id="w-switch-label">Active only</span>
+    </div>
+    <div class="notice" id="notice">
+      <img src="/photos/bride-sisters.jpg" alt="" />
+      <span>Meera &amp; Arjun sent<br />186 album picks</span>
+      <button class="tiny" data-action="assign-picks">Assign</button>
+      <button class="x" data-action="close-notice" aria-label="Dismiss">×</button>
+    </div>
+    <div class="w-right">
+      <div class="seg" id="w-seg">
+        <button data-view="weddings" class="on">Weddings <b id="n-weddings"></b></button>
+        <button data-view="clients">Clients <b id="n-clients"></b></button>
+      </div>
+      <label class="round-search"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg><input id="w-q" placeholder="Search" /></label>
+    </div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="dock" id="dock"></div>
+</section>
+
+<!-- 4 · ALBUMS -->
+<section id="albums" class="albums">
+  <div class="alb-panel">
+    <header class="alb-head">
+      <div class="alb-title"><b>albums</b><span id="alb-sub">Ananya &amp; Rohan · 3–6 Dec · Udaipur</span></div>
+      <div class="alb-actions">
+        <div class="alb-seg" id="alb-seg"></div>
+        <button class="pill-btn dark sq" data-action="selfie">Find my photos</button>
+      </div>
+    </header>
+    <div class="found" id="found" hidden>
+      <img id="found-face" alt="Your selfie" />
+      <div><h3 id="found-title">We found 7 photos of you</h3><p>Sample results in this prototype</p></div>
+      <div class="found-actions">
+        <button class="pill-btn ghost sq" data-action="family">Find my family</button>
+        <button class="pill-btn ghost sq" data-action="download">Download all</button>
+        <button class="pill-btn wa sq" data-action="whatsapp">Get on WhatsApp</button>
+        <button class="link-btn" data-action="show-all">Show all photos</button>
+      </div>
+    </div>
+    <div class="masonry" id="masonry"></div>
+  </div>
+  <div class="pickbar" id="pickbar">
+    <span><b id="pick-n">0</b> picked for the album</span>
+    <button data-action="send-picks">Send to studio</button>
+  </div>
+  <footer class="credits">
+    Photos from Wikimedia Commons, used under CC BY-SA, CC BY and CC0 licences. <a href="#" data-action="credits">Credits</a>
+  </footer>
+</section>
+
+<!-- Selfie dialog -->
+<dialog id="selfie" class="sheet">
+  <form method="dialog" class="sheet-in">
+    <button class="x" value="cancel" aria-label="Close">×</button>
+    <p class="eyebrow" id="selfie-eyebrow">Ananya &amp; Rohan's wedding</p>
+    <h3 class="display sm" id="selfie-title">Find your photos</h3>
+    <p class="muted">Take one selfie. We'll show every photo you're in.</p>
+    <label class="face" id="face">
+      <input type="file" accept="image/*" capture="user" id="selfie-file" hidden />
+      <img id="face-img" alt="" hidden />
+      <svg viewBox="0 0 24 24" id="face-icon"><circle cx="12" cy="9" r="4"/><path d="M4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg>
+    </label>
+    <div class="scan" id="scan" hidden><i></i><span>Searching 2,140 photos…</span></div>
+    <button type="button" class="pill-btn dark wide" id="selfie-go">Take a selfie</button>
+    <button type="button" class="link-btn" id="selfie-sample">Use a sample selfie</button>
+    <p class="fine">No app, no sign-up. Your selfie is only used to find your photos and is deleted afterwards.</p>
+  </form>
+</dialog>
+
+<!-- New wedding dialog -->
+<dialog id="newwed" class="sheet">
+  <form method="dialog" class="sheet-in" id="newwed-form">
+    <button class="x" value="cancel" aria-label="Close">×</button>
+    <h3 class="display sm">New wedding</h3>
+    <label class="field"><span>Couple</span><input name="couple" required placeholder="Isha & Varun" /></label>
+    <label class="field"><span>City</span><input name="city" required placeholder="Delhi" /></label>
+    <label class="field"><span>Dates</span><input name="dates" required placeholder="22–24 Jan" /></label>
+    <label class="field"><span>Couple's WhatsApp</span><input name="phone" placeholder="+91" /></label>
+    <button class="pill-btn dark wide" value="ok">Create wedding</button>
+  </form>
+</dialog>
+
+<!-- Shoot details -->
+<dialog id="shoot" class="sheet">
+  <form method="dialog" class="sheet-in" id="shoot-in"></form>
+</dialog>
+
+<!-- Credits -->
+<dialog id="credits" class="sheet">
+  <form method="dialog" class="sheet-in" id="credits-in"></form>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
