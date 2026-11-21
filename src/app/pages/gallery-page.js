@@ -24,7 +24,8 @@ let cleanup = null;
 export async function galleryPage(app, token) {
   cleanup?.();
   let g;
-  try { g = await api('/gallery/' + token); }
+  const key = new URLSearchParams(location.search).get('k') || '';
+  try { g = await api('/gallery/' + token + (key ? '?k=' + encodeURIComponent(key) : '')); }
   catch (ex) {
     document.body.className = 'gal gal-ivory';
     app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1><p>Please check the link with your photographer.</p></main>`;
@@ -36,7 +37,10 @@ export async function galleryPage(app, token) {
   const dl = (p) => `/api/photos/${p.id}/full?gk=${token}&download=1`;
   const FAV = 'fav:' + token;
   const favs = new Set(JSON.parse(localStorage.getItem(FAV) || '[]'));
+  if (g.client) g.picks.forEach((id) => favs.add(id));
   const saveFavs = () => localStorage.setItem(FAV, JSON.stringify([...favs]));
+  let sent = !!g.picks_sent;
+  const sendLabel = () => (sent ? 'Favourites sent' : `Send ${favs.size || ''} favourites to ${g.studio}`.replace('  ', ' '));
   const sub = g.subtitle || fmtRange(g.start_date, g.end_date);
   const cover = g.photos.find((p) => p.id === g.cover_id);
   let section = 'all';
@@ -64,6 +68,7 @@ export async function galleryPage(app, token) {
       ${g.download ? `<button data-act="download" aria-label="Download">${ICON.down}<span>Download</span></button>` : ''}
       <button data-act="share" aria-label="Share">${ICON.share}<span>Share</span></button>
       <button data-act="slideshow" aria-label="Slideshow">${ICON.play}<span>Slideshow</span></button>
+      ${g.client ? `<button class="gal-send" data-send ${sent ? 'disabled' : ''}>${esc(sendLabel())}</button>` : ''}
     </div>
   </nav>
   <main class="gal-main">
@@ -115,6 +120,7 @@ export async function galleryPage(app, token) {
     if (favs.has(id)) favs.delete(id); else favs.add(id);
     saveFavs();
     app.querySelector('.gal-count').textContent = favs.size || '';
+    const sb = app.querySelector('[data-send]'); if (sb) sb.textContent = sendLabel();
     grid.querySelectorAll(`[data-heart="${id}"]`).forEach((b) => { b.setAttribute('aria-pressed', favs.has(id)); b.closest('.gal-ph').classList.toggle('faved', favs.has(id)); });
     if (section === 'fav') draw();
     return favs.has(id);
@@ -155,6 +161,15 @@ export async function galleryPage(app, token) {
   app.querySelectorAll('[data-sec]').forEach((b) => (b.onclick = () => setSection(b.dataset.sec)));
   app.querySelector('[data-act=fav]').onclick = () => setSection(section === 'fav' ? 'all' : 'fav');
   app.querySelector('[data-act=share]').onclick = share;
+  const sendBtn = app.querySelector('[data-send]');
+  if (sendBtn) sendBtn.onclick = async () => {
+    if (!favs.size) return toast('Tap the heart on the photos you love first');
+    try {
+      const r = await api(`/gallery/${token}/picks`, { method: 'POST', body: { key, ids: [...favs] } });
+      sent = true; sendBtn.disabled = true; sendBtn.textContent = sendLabel();
+      toast(`Thank you! ${r.picks} favourites sent to ${g.studio}`);
+    } catch (ex) { toast(ex.message); }
+  };
   app.querySelector('[data-act=download]')?.addEventListener('click', download);
   app.querySelector('[data-act=slideshow]').onclick = () => (list.length ? viewer(list, 0, true) : toast('No photos to show yet'));
   grid.addEventListener('click', (e) => {

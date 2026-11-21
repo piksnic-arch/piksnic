@@ -7,7 +7,7 @@ let stream = null;
 const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
 
 export async function guestPage(app, code) {
-  document.body.className = 'guest-body glass';
+  document.body.className = 'gal gal-ivory guest-gal';
   app.innerHTML = `<main class="center-page"><p class="muted">Opening…</p></main>`;
   let w;
   try { w = await api('/g/' + code); }
@@ -15,18 +15,17 @@ export async function guestPage(app, code) {
     app.innerHTML = `<main class="center-page"><h1 class="display">Wedding not found</h1><p class="muted">${esc(ex.message)}</p><a class="btn dark" href="/find" data-link>Enter a code</a></main>`;
     return;
   }
-  if (w.has_cover) document.body.style.setProperty('--glass-photo', `url(/api/g/${code}/cover)`);
   const token = localStorage.getItem(KEY(code));
-  const header = `<header class="g-head">${w.has_cover ? `<img src="/api/g/${code}/cover" alt="" />` : ''}
-    <div><p class="eyebrow">${esc(w.studio)}</p><h1 class="display">${esc(w.couple)}</h1><p class="muted">${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</p></div></header>`;
+  const header = `<header class="gg-hero ${w.has_cover ? '' : 'plain'}">${w.has_cover ? `<img src="/api/g/${code}/cover" alt="" />` : ''}<div class="gg-shade"></div><div class="gal-frame"></div>
+    <div class="gg-text"><p class="gg-eyebrow">${esc(w.studio)}</p><h1>${esc(w.couple)}</h1><p class="gg-date">${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</p></div></header>`;
 
   const intro = () => {
     stopCamera();
     if (!w.guest_search) {
-      app.innerHTML = `<main class="guest">${header}<section class="g-card"><h2>Photo search is paused</h2><p class="muted">The studio has turned off photo search for now. Please check back later.</p></section></main>`;
+      app.innerHTML = `${header}<main class="guest"><section class="g-card"><h2>Photo search is paused</h2><p class="muted">The studio has turned off photo search for now. Please check back later.</p></section></main>`;
       return;
     }
-    app.innerHTML = `<main class="guest">${header}
+    app.innerHTML = `${header}<main class="guest">
       <section class="g-card">
         <h2>Find your photos</h2>
         <p class="muted">Take a quick selfie. We'll show you only the photos you appear in, out of ${w.photo_count.toLocaleString('en-IN')}.</p>
@@ -44,7 +43,7 @@ export async function guestPage(app, code) {
   };
 
   const selfie = (info, label) => {
-    app.innerHTML = `<main class="guest">${header}
+    app.innerHTML = `${header}<main class="guest">
       <section class="g-card">
         <h2>${label === 'me' ? 'Look at the camera' : 'Add a family member'}</h2>
         <div class="cam"><video playsinline muted autoplay></video><div class="cam-ring"></div></div>
@@ -86,7 +85,7 @@ export async function guestPage(app, code) {
     const dl = (p) => `/api/photos/${p.id}/full?gt=${t}&download=1`;
     const share = `https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple}'s wedding with one selfie: ${location.origin}/g/${code}`)}`;
     const track = (n) => api(`/g/${code}/downloaded`, { method: 'POST', body: { count: n }, headers: { 'x-guest-token': t } }).catch(() => {});
-    app.innerHTML = `<main class="guest wide">${header}
+    app.innerHTML = `${header}<main class="guest wide">
       <section class="g-results">
         <div class="head-row"><div><h2 class="display">${r.photos.length ? `We found ${r.photos.length} photo${r.photos.length === 1 ? '' : 's'} of you` : 'No photos of you yet'}</h2>
           <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'The studio may still be uploading. Come back to this page later: we keep looking.'}</p></div>

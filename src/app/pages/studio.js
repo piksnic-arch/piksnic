@@ -1,5 +1,5 @@
 // Photographer pages: Dashboard, Calendar (shoots, bookings, events, reminders), Weddings (all weddings, photos,
-// client picks and editing; each wedding has functions, photos, tasks, payments, guests), Storage, Team and Settings.
+// client picks and editing; each wedding has overview, photos, gallery, tasks, guests), Storage, Team and Settings.
 import QRCode from 'qrcode';
 import {
   api, esc, rupees, fmtDate, fmtRange, fmtTime, today, daysFromToday, initials, toast, modal, confirmBox,
@@ -12,7 +12,6 @@ import { frameHtml, wireFrame, setActive } from '../frame.js';
 const NAV = [
   ['', 'Dashboard'], ['calendar', 'Calendar'], ['weddings', 'Weddings'], ['storage', 'Storage'], ['team', 'Team'], ['settings', 'Settings'],
 ];
-const FUNCTIONS = ['Roka', 'Engagement', 'Haldi', 'Mehndi', 'Sangeet', 'Wedding', 'Reception'];
 const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
 
 let app, parts;
@@ -25,7 +24,7 @@ function sideShell(section) {
     ${frameHtml({
       brand: studio, home: '/studio', active: section,
       items: NAV.map(([k, l]) => [`/studio${k ? '/' + k : ''}`, l, k]),
-      left: 'Weddings, shoots, picks<br>and photos, in one<br>calm place.',
+      left: 'Weddings, galleries, picks<br>and photos, in one<br>calm place.',
       right: `<span>© ${new Date().getFullYear()} ${esc(studio)}</span><span>${esc(session.user.name)} / <button data-act="logout">Log out</button></span>`,
     })}
     <main class="dash-main" id="view"></main>
@@ -76,7 +75,7 @@ function uploadPhotos(weddings) {
   });
 }
 
-function newWedding(after = 'functions') {
+function newWedding(after = 'photos') {
   modal({
     title: 'New wedding', submitLabel: 'Create wedding', wide: true,
     html: `<div class="grid2">
@@ -84,14 +83,10 @@ function newWedding(after = 'functions') {
       ${field('City', 'city', { placeholder: 'Udaipur' })}
       ${field('First day', 'start_date', { type: 'date' })}
       ${field('Last day', 'end_date', { type: 'date' })}
-    </div>
-    <p class="label">Functions to shoot</p>
-    <div class="chips">${FUNCTIONS.map((f) => `<label class="chip"><input type="checkbox" name="fn_${f}" ${['Haldi', 'Mehndi', 'Wedding'].includes(f) ? 'checked' : ''} /><span>${f}</span></label>`).join('')}</div>
-    <p class="small muted">You can set times, venues and crew for each function next.</p>`,
+    </div>`,
     onSubmit: async (d) => {
       if (!d.client_name?.trim()) throw new Error("Please enter the client's name");
       d.couple = d.client_name.trim();
-      d.functions = FUNCTIONS.filter((f) => d['fn_' + f]);
       if (d.end_date && d.start_date && d.end_date < d.start_date) throw new Error('The last day is before the first day');
       if (!d.end_date) d.end_date = d.start_date;
       const r = await api('/weddings', { method: 'POST', body: d });
@@ -133,11 +128,11 @@ async function todayView(view) {
   const wById = Object.fromEntries(o.weddings.map((w) => [w.id, w]));
   const crewById = Object.fromEntries(o.crew.map((c) => [c.id, c]));
   const t = localToday();
-  const upcoming = o.events.filter((e) => e.date && e.date >= t && daysFromToday(e.date) <= 14);
+  const upcoming = o.weddings.filter((w) => w.end_date >= t && daysFromToday(w.start_date || w.end_date) <= 30)
+    .sort((a, b) => (a.start_date || '').localeCompare(b.start_date || ''));
   const openTasks = o.tasks.filter((x) => x.status !== 'done').slice(0, 6);
   const soon = calEntries(o).filter((x) => x.kind !== 'shoot' && !x.done && x.date >= t && daysFromToday(x.date) <= 14);
   const picksWaiting = o.weddings.filter((w) => w.picks_submitted_at && w.status === 'editing');
-  const toldPaid = o.payments.filter((p) => !p.paid_at && p.client_marked_paid_at);
   const guests = o.weddings.reduce((s, w) => s + w.guest_count, 0);
 
   if (!o.weddings.length) {
@@ -151,7 +146,7 @@ async function todayView(view) {
   view.innerHTML = `<div class="pad">
     <div class="head-row"><h1 class="display">${hello}, <em>${esc(name)}.</em></h1>
       <div class="btns"><button class="btn ghost" data-upload>Upload photos</button></div></div>
-    <p class="lead muted">${upcoming.length ? `${upcoming.length} shoot${upcoming.length > 1 ? 's' : ''} in the next two weeks.` : 'No shoots in the next two weeks.'}</p>
+    <p class="lead muted">${upcoming.length ? `${upcoming.length} wedding${upcoming.length > 1 ? 's' : ''} in the next 30 days.` : 'No weddings in the next 30 days.'}</p>
 
     <div class="stats">
       <div><b>${o.weddings.filter((w) => w.end_date >= t).length}</b><span>Upcoming weddings</span></div>
@@ -162,13 +157,11 @@ async function todayView(view) {
 
     <div class="cols">
       <section>
-        <h2 class="h2">Next shoots</h2>
-        ${upcoming.length ? `<ul class="rows">${upcoming.map((e) => `
-          <li><a href="/studio/weddings/${e.wedding_id}/functions" data-link class="row">
-            <span class="date-box"><b>${parseDate(e.date).getDate()}</b>${fmtDate(e.date).split(' ')[1]}</span>
-            <span class="grow"><b>${esc(e.name)} · ${esc(wById[e.wedding_id]?.couple)}</b>
-            <small>${esc([fmtTime(e.time), e.venue].filter(Boolean).join(' · ') || 'Time not set')}</small></span>
-            <span class="crew">${e.crew.length ? e.crew.map((c) => `<i title="${esc(crewById[c]?.name)}">${esc(initials(crewById[c]?.name))}</i>`).join('') : '<em class="warn">No crew</em>'}</span>
+        <h2 class="h2">Coming up</h2>
+        ${upcoming.length ? `<ul class="rows">${upcoming.map((w) => `
+          <li><a href="/studio/weddings/${w.id}" data-link class="row">
+            <span class="date-box"><b>${parseDate(w.start_date || w.end_date).getDate()}</b>${fmtDate(w.start_date || w.end_date).split(' ')[1]}</span>
+            <span class="grow"><b>${esc(w.couple)}</b><small>${esc([fmtRange(w.start_date, w.end_date), w.city].filter(Boolean).join(' · '))}</small></span>
           </a></li>`).join('')}</ul>` : '<p class="muted">Nothing booked soon.</p>'}
 
         <h2 class="h2">Editing tasks</h2>
@@ -183,10 +176,6 @@ async function todayView(view) {
           <a class="grow" href="/studio/calendar" data-link data-cal="${x.date}"><strong>${esc(x.title)}</strong><small>${esc([fmtDate(x.date), fmtTime(x.time), KIND[x.kind]].filter(Boolean).join(' · '))}</small></a></li>`).join('')}</ul>`
           : '<p class="muted">Nothing in the next two weeks. <a href="/studio/calendar" data-link class="link">Open calendar</a></p>'}
 
-        ${toldPaid.length ? `<h2 class="h2">Check these payments</h2><ul class="rows">${toldPaid.map((p) => `
-          <li class="row"><span class="grow"><b>${rupees(p.amount)} · ${esc(wById[p.wedding_id]?.couple)}</b><small>${esc(p.label)} · couple says paid on ${fmtDate(p.client_marked_paid_at.slice(0, 10))}</small></span>
-            <button class="btn sm ghost" data-paid="${p.id}">Confirm received</button></li>`).join('')}</ul>` : ''}
-
         ${picksWaiting.length ? `<h2 class="h2">Couples' picks to edit</h2><ul class="rows">${picksWaiting.map((w) => `
           <li><a class="row" href="/studio/weddings/${w.id}/photos" data-link><span class="grow"><b>${esc(w.couple)}</b><small>${w.pick_count} photos picked</small></span><span>›</span></a></li>`).join('')}</ul>` : ''}
 
@@ -199,16 +188,13 @@ async function todayView(view) {
 
   view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
   view.querySelectorAll('[data-cal]').forEach((a) => a.addEventListener('click', () => calJump(a.dataset.cal)));
-  view.querySelectorAll('[data-paid]').forEach((b) => b.addEventListener('click', async () => {
-    await api('/payments/' + b.dataset.paid, { method: 'PATCH', body: { paid: true } }); toast('Marked as paid'); refresh();
-  }));
   view.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', async () => {
     await api('/tasks/' + c.dataset.done, { method: 'PATCH', body: { status: 'done' } }); toast('Task done'); refresh();
   }));
 }
 
 // ---------- Calendar: small month, any year/month/day, colour-coded entries ----------
-const KIND = { shoot: 'Shoot', booking: 'Booking', event: 'Event', reminder: 'Reminder' };
+const KIND = { shoot: 'Wedding', booking: 'Booking', event: 'Event', reminder: 'Reminder' };
 const MONTH_NAMES = [...Array(12)].map((_, i) => new Date(2000, i, 1).toLocaleString('en-IN', { month: 'long' }));
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const localToday = () => ymd(new Date());
@@ -219,13 +205,17 @@ function calJump(date) {
   cal = { hide: cal?.hide || new Set(), y: d.getFullYear(), m: d.getMonth(), sel: date };
 }
 
-// Wedding functions (shoots) plus the bookings, events and reminders added by hand, sorted by date and time.
+// Wedding days plus the bookings, events and reminders added by hand, sorted by date and time.
 function calEntries(o) {
   const wById = Object.fromEntries(o.weddings.map((w) => [w.id, w]));
-  const list = o.events.filter((e) => e.date).map((e) => ({
-    kind: 'shoot', date: e.date, time: e.time, title: `${e.name} · ${wById[e.wedding_id]?.couple || ''}`, sub: e.venue,
-    href: `/studio/weddings/${e.wedding_id}/functions`,
-  }));
+  const list = [];
+  o.weddings.forEach((w) => {
+    if (!w.start_date) return;
+    const end = parseDate(w.end_date || w.start_date);
+    for (let d = parseDate(w.start_date), n = 1; d <= end && n <= 10; d.setDate(d.getDate() + 1), n++) {
+      list.push({ kind: 'shoot', date: ymd(d), title: w.couple, sub: w.city, href: `/studio/weddings/${w.id}` });
+    }
+  });
   (o.items || []).forEach((it) => list.push({
     kind: it.kind, id: it.id, item: it, date: it.date, time: it.time, title: it.title, done: !!it.done,
     sub: [it.wedding_id && wById[it.wedding_id]?.couple, it.notes].filter(Boolean).join(' · '),
@@ -462,7 +452,7 @@ async function weddingsView(view) {
 }
 
 // ---------- One wedding ----------
-const TABS = [['overview', 'Overview'], ['functions', 'Functions & crew'], ['photos', 'Photos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['payments', 'Payments'], ['guests', 'Guests']];
+const TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['guests', 'Guests']];
 
 async function weddingView(view, id, tab) {
   const d = await api('/weddings/' + id);
@@ -478,33 +468,32 @@ async function weddingView(view, id, tab) {
   view.querySelector('[data-edit]').onclick = () => editWedding(w);
   view.querySelector('.status-sel').onchange = async (e) => { await api('/weddings/' + id, { method: 'PATCH', body: { status: e.target.value } }); toast('Status updated'); };
   const el = view.querySelector('#tab');
-  const fn = { overview: overviewTab, functions: functionsTab, photos: photosTab, gallery: galleryTab, tasks: tasksTab, payments: paymentsTab, guests: guestsTab }[tab] || overviewTab;
+  const fn = { overview: overviewTab, photos: photosTab, gallery: galleryTab, tasks: tasksTab, guests: guestsTab }[tab] || overviewTab;
   await fn(el, d);
 }
 
 async function overviewTab(el, d) {
   const w = d.wedding;
-  const invite = `${location.origin}/invite/${w.invite_token}`;
+  const gallery = `${location.origin}/p/${w.gallery_token}?k=${w.invite_token}`; // private client link: lets them send favourites
   const guestUrl = `${location.origin}/g/${w.guest_code}`;
-  const paid = d.payments.filter((p) => p.paid_at).reduce((s, p) => s + p.amount, 0);
-  const due = d.payments.filter((p) => !p.paid_at).reduce((s, p) => s + p.amount, 0);
   const picks = d.photos.filter((p) => p.picked).length;
   const qr = await QRCode.toDataURL(guestUrl, { margin: 1, width: 360, color: { dark: '#141414', light: '#ffffff' } });
   el.innerHTML = `
   <div class="stats">
-    <div><b>${d.events.length}</b><span>Functions</span></div>
     <div><b>${d.photos.length}</b><span>Photos</span></div>
-    <div><b>${picks}</b><span>Couple's picks${w.picks_submitted_at ? ' (sent)' : ''}</span></div>
-    <div><b>${rupees(due)}</b><span>Due · ${rupees(paid)} paid</span></div>
+    <div><b>${picks}</b><span>Client's favourites${w.picks_submitted_at ? ' (sent)' : ''}</span></div>
+    <div><b>${d.guests.guests}</b><span>Guests found photos</span></div>
   </div>
   <div class="cards2">
     <section class="card">
-      <h3>The couple's page</h3>
-      ${d.clientUser ? `<p><b>${esc(d.clientUser.name)}</b> has joined (${esc(d.clientUser.email)}). They can see the schedule, photos and payments, and pick favourites.</p>`
-        : `<p class="muted">Send this private link to ${esc(w.client_name || 'the couple')}. They create a login and see their schedule, photos and payments.</p>
-          <div class="linkbox"><input readonly value="${esc(invite)}" aria-label="Invite link" /><button class="btn sm ghost" data-copy="${esc(invite)}">Copy</button></div>
-          <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, inviteText(w, invite)))}">Send on WhatsApp</a>`}
-      ${w.picks_submitted_at ? `<p class="note">The couple sent ${picks} picks on ${fmtDate(w.picks_submitted_at.slice(0, 10))}. <button class="link" data-reopen>Let them change picks</button></p>` : ''}
+      <h3>Client gallery</h3>
+      ${w.gallery_on ? `<p class="muted">Send this link to ${esc(w.client_name || 'your client')}. They see only the photo gallery, and can heart photos and send you their favourites.</p>
+          <div class="linkbox"><input readonly value="${esc(gallery)}" aria-label="Gallery link" /><button class="btn sm ghost" data-copy="${esc(gallery)}">Copy</button></div>
+          <div class="btns"><a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your wedding photos from ${session.studio?.name || 'us'} are ready: ${gallery}`))}">Send on WhatsApp</a>
+          <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a></div>`
+        : `<p class="muted">The gallery is not shared yet. Choose the banner and name, then turn on sharing.</p>
+          <a class="btn sm dark" href="/studio/weddings/${w.id}/gallery" data-link>Set up the gallery</a>`}
+      ${w.picks_submitted_at ? `<p class="note">The client sent ${picks} favourites on ${fmtDate(w.picks_submitted_at.slice(0, 10))}. <a class="link" href="/studio/weddings/${w.id}/photos" data-link>See them</a> · <button class="link" data-reopen>Let them change</button></p>` : ''}
     </section>
     <section class="card qr-card">
       <h3>Guest photo finder</h3>
@@ -517,65 +506,13 @@ async function overviewTab(el, d) {
           <a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple}'s wedding with one selfie: ${guestUrl}`)}">Share on WhatsApp</a></div></div></div>
     </section>
   </div>
-  <section class="card">
-    <h3>Details</h3>
-    <dl class="dl"><dt>Client</dt><dd>${esc(w.client_name || '—')}${w.client_phone ? ' · ' + esc(w.client_phone) : ''}${w.client_email ? ' · ' + esc(w.client_email) : ''}</dd>
-    <dt>Package</dt><dd>${rupees(w.package_amount)}</dd><dt>Venue</dt><dd>${esc(w.venue || '—')}</dd></dl>
-    <button class="btn sm danger" data-del>Delete wedding</button>
-  </section>`;
+  <p class="small"><button class="link danger-link" data-del>Delete this wedding</button></p>`;
   el.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
-  el.querySelector('[data-reopen]')?.addEventListener('click', async () => { await api(`/weddings/${w.id}/reopen-picks`, { method: 'POST' }); toast('The couple can change their picks again'); refresh(); });
+  el.querySelector('[data-reopen]')?.addEventListener('click', async () => { await api(`/weddings/${w.id}/reopen-picks`, { method: 'POST' }); toast('The client can change their favourites again'); refresh(); });
   el.querySelector('[data-del]').addEventListener('click', async () => {
-    if (!(await confirmBox(`Delete ${w.couple} with all its photos, payments and guests? This cannot be undone.`, 'Delete wedding'))) return;
+    if (!(await confirmBox(`Delete ${w.couple} with all its photos and guests? This cannot be undone.`, 'Delete wedding'))) return;
     await api('/weddings/' + w.id, { method: 'DELETE' }); toast('Wedding deleted'); go('/studio/weddings');
   });
-}
-
-function eventForm(e, crew) {
-  return `<div class="grid2">
-    <label class="field"><span>Function</span><input name="name" list="fnlist" required value="${esc(e?.name || '')}" placeholder="Haldi" /></label>
-    <datalist id="fnlist">${FUNCTIONS.map((f) => `<option value="${f}">`).join('')}</datalist>
-    ${field('Date', 'date', { type: 'date', value: e?.date || '' })}
-    ${field('Start time', 'time', { type: 'time', value: e?.time || '' })}
-    ${field('Venue', 'venue', { value: e?.venue || '' })}
-  </div>
-  <label class="field"><span>Notes for the crew</span><textarea name="notes" rows="2">${esc(e?.notes || '')}</textarea></label>
-  <p class="label">Crew on this shoot</p>
-  ${crew.length ? `<div class="chips">${crew.map((c) => `<label class="chip"><input type="checkbox" name="crew_${c.id}" ${e?.crew?.includes(c.id) ? 'checked' : ''} /><span>${esc(c.name)} <small>${esc(c.role)}</small></span></label>`).join('')}</div>`
-    : '<p class="small muted">No team members yet. Add them on the Team page.</p>'}`;
-}
-const crewFrom = (d, crew) => crew.filter((c) => d['crew_' + c.id]).map((c) => c.id);
-
-async function functionsTab(el, d) {
-  const w = d.wedding;
-  const crewById = Object.fromEntries(d.crew.map((c) => [c.id, c]));
-  el.innerHTML = `
-  <div class="head-row"><p class="muted">Each function gets its own date, time, venue and crew.</p><button class="btn dark sm" data-add>+ Add function</button></div>
-  ${d.events.length ? `<ul class="rows big">${d.events.map((e) => `
-    <li class="row">
-      <span class="date-box">${e.date ? `<b>${parseDate(e.date).getDate()}</b>${fmtDate(e.date).split(' ')[1]}` : '<b>–</b>'}</span>
-      <span class="grow"><b>${esc(e.name)}</b><small>${esc([fmtDate(e.date, true), fmtTime(e.time), e.venue].filter(Boolean).join(' · ') || 'Date and time not set')}</small>
-        ${e.notes ? `<small class="note-line">${esc(e.notes)}</small>` : ''}
-        <span class="crew-names">${e.crew.length ? e.crew.map((c) => `<i>${esc(crewById[c]?.name || '')}</i>`).join('') : '<em class="warn">No crew assigned</em>'}</span></span>
-      <span class="btns">
-        ${e.crew.length ? `<a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Shoot reminder: ${e.name} for ${w.couple}, ${fmtDate(e.date, true)}${e.time ? ' at ' + fmtTime(e.time) : ''}${e.venue ? ', ' + e.venue : ''}. Crew: ${e.crew.map((c) => crewById[c]?.name).join(', ')}.${e.notes ? ' Notes: ' + e.notes : ''}`)}">Remind crew</a>` : ''}
-        <button class="btn sm ghost" data-edit="${e.id}">Edit</button><button class="btn sm ghost" data-del="${e.id}" aria-label="Delete">Delete</button></span>
-    </li>`).join('')}</ul>` : '<p class="muted">No functions yet.</p>'}`;
-  el.querySelector('[data-add]').onclick = () => modal({
-    title: 'Add function', wide: true, html: eventForm({ date: w.start_date, venue: w.venue }, d.crew),
-    onSubmit: async (f) => { if (!f.name?.trim()) throw new Error('Please name the function'); await api(`/weddings/${w.id}/events`, { method: 'POST', body: { ...f, crew: crewFrom(f, d.crew) } }); toast('Function added'); refresh(); },
-  });
-  el.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
-    const e = d.events.find((x) => x.id === +b.dataset.edit);
-    modal({
-      title: 'Edit ' + e.name, wide: true, html: eventForm(e, d.crew),
-      onSubmit: async (f) => { await api('/events/' + e.id, { method: 'PATCH', body: { ...f, crew: crewFrom(f, d.crew) } }); toast('Saved'); refresh(); },
-    });
-  }));
-  el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
-    if (!(await confirmBox('Delete this function? Its photos stay in the wedding.', 'Delete'))) return;
-    await api('/events/' + b.dataset.del, { method: 'DELETE' }); toast('Function deleted'); refresh();
-  }));
 }
 
 const SAMPLE_PHOTOS = ['couple', 'bride-portrait', 'bride-sisters', 'haldi-face', 'haldi-family', 'haldi-joy', 'haldi-dance', 'mehndi-pair', 'mehndi-hand', 'bride-veil', 'bride-red', 'pheras', 'couple-hands', 'bride-flowers', 'ritual', 'decor'];
@@ -587,14 +524,14 @@ async function photosTab(el, d) {
   el.innerHTML = `
   <div class="upload-box">
     <div><b>Upload photos</b><p class="small muted">JPG or PNG. Faces are found automatically so guests can search with a selfie.</p></div>
-    <select class="upl-ev" aria-label="Function">${d.events.length ? '' : '<option value="">No function</option>'}${d.events.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>
+    <select class="upl-ev" aria-label="Section" ${d.events.length ? '' : 'hidden'}>${d.events.length ? '' : '<option value="">No section</option>'}${d.events.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>
     <label class="btn dark">Choose photos<input type="file" accept="image/*" multiple hidden class="upl" /></label>
     ${d.photos.length ? '' : '<button class="btn ghost" data-sample>Add sample photos</button>'}
   </div>
   <div class="progress" hidden><div class="bar"><i></i></div><p></p></div>
   <div class="toolbar">
     <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button>
-      <button class="chip-btn" data-f="picked">Couple's picks ${d.photos.filter((p) => p.picked).length}</button>
+      <button class="chip-btn" data-f="picked">Client's favourites ${d.photos.filter((p) => p.picked).length}</button>
       ${d.events.map((e) => `<button class="chip-btn" data-f="${e.id}">${esc(e.name)} ${d.photos.filter((p) => p.event_id === e.id).length}</button>`).join('')}</div>
     ${d.photos.some((p) => p.picked) ? '<button class="btn sm ghost" data-picklist>Download picks list</button>' : ''}
   </div>
@@ -763,45 +700,6 @@ async function tasksTab(el, d) {
   el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await api('/tasks/' + b.dataset.del, { method: 'DELETE' }); toast('Task deleted'); refresh(); }));
 }
 
-function paymentRows(payments, wById, showCouple) {
-  const upi = session.studio?.upi_id;
-  return `<ul class="rows">${payments.map((p) => {
-    const w = wById[p.wedding_id];
-    const late = !p.paid_at && p.due_date && daysFromToday(p.due_date) < 0;
-    const msg = `Hi ${w?.client_name || ''}, a gentle reminder: ${rupees(p.amount)} (${p.label}) for ${w?.couple} is ${late ? 'overdue since' : 'due on'} ${fmtDate(p.due_date)}.${upi ? ` UPI: ${upi}` : ''} You can also pay from your wedding page. Thank you!`;
-    return `<li class="row ${p.paid_at ? 'done' : ''}">
-      <span class="grow"><b>${rupees(p.amount)} · ${esc(p.label)}${showCouple ? ' · ' + esc(w?.couple) : ''}</b>
-      <small class="${late ? 'warn' : ''}">${p.paid_at ? 'Paid on ' + fmtDate(p.paid_at.slice(0, 10)) : (p.due_date ? (late ? 'Overdue since ' : 'Due ') + fmtDate(p.due_date) : 'No due date')}${!p.paid_at && p.client_marked_paid_at ? ' · couple says they paid, please check' : ''}</small></span>
-      ${p.paid_at ? `<button class="btn sm ghost" data-unpaid="${p.id}">Undo</button>`
-        : `<a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w?.client_phone, msg))}">Remind</a><button class="btn sm dark" data-paid="${p.id}">Mark paid</button>`}
-      ${showCouple ? '' : `<button class="btn sm ghost" data-delpay="${p.id}">Delete</button>`}
-    </li>`;
-  }).join('')}</ul>`;
-}
-function wirePayments(el) {
-  el.querySelectorAll('[data-paid]').forEach((b) => b.addEventListener('click', async () => { await api('/payments/' + b.dataset.paid, { method: 'PATCH', body: { paid: true } }); toast('Marked as paid'); refresh(); }));
-  el.querySelectorAll('[data-unpaid]').forEach((b) => b.addEventListener('click', async () => { await api('/payments/' + b.dataset.unpaid, { method: 'PATCH', body: { paid: false } }); toast('Marked as not paid'); refresh(); }));
-  el.querySelectorAll('[data-delpay]').forEach((b) => b.addEventListener('click', async () => { if (await confirmBox('Delete this payment?', 'Delete')) { await api('/payments/' + b.dataset.delpay, { method: 'DELETE' }); toast('Deleted'); refresh(); } }));
-}
-
-async function paymentsTab(el, d) {
-  const w = d.wedding;
-  const paid = d.payments.filter((p) => p.paid_at).reduce((s, p) => s + p.amount, 0);
-  const planned = d.payments.reduce((s, p) => s + p.amount, 0);
-  el.innerHTML = `
-  <div class="stats"><div><b>${rupees(w.package_amount)}</b><span>Package</span></div><div><b>${rupees(paid)}</b><span>Received</span></div>
-    <div><b>${rupees(planned - paid)}</b><span>Still due</span></div>
-    ${w.package_amount && planned !== w.package_amount ? `<div><b class="warn">${rupees(w.package_amount - planned)}</b><span>Not yet in a payment</span></div>` : ''}</div>
-  <div class="head-row"><p class="muted">Split the package into instalments. The couple sees these and can pay by UPI.${session.studio?.upi_id ? '' : ' <a href="/studio/settings" data-link>Add your UPI ID</a> so they can.'}</p><button class="btn dark sm" data-add>+ Add payment</button></div>
-  ${d.payments.length ? paymentRows(d.payments, { [w.id]: w }, false) : '<p class="muted">No payments yet.</p>'}`;
-  el.querySelector('[data-add]').onclick = () => modal({
-    title: 'Add payment',
-    html: `${field('What for', 'label', { placeholder: 'Advance', required: true })}${field('Amount (₹)', 'amount', { type: 'number', required: true, attrs: 'min="1"', value: planned < w.package_amount ? w.package_amount - planned : '' })}${field('Due date', 'due_date', { type: 'date' })}`,
-    onSubmit: async (f) => { await api(`/weddings/${w.id}/payments`, { method: 'POST', body: f }); toast('Payment added'); refresh(); },
-  });
-  wirePayments(el);
-}
-
 async function guestsTab(el, d) {
   const w = d.wedding;
   el.innerHTML = `
@@ -865,15 +763,15 @@ function memberForm(c = {}) {
 async function teamView(view) {
   const o = await api('/overview');
   const t = localToday();
-  const work = (c) => ({ shoots: o.events.filter((e) => e.crew.includes(c.id) && e.date >= t).length, tasks: o.tasks.filter((x) => x.crew_id === c.id && x.status !== 'done').length });
+  const work = (c) => ({ tasks: o.tasks.filter((x) => x.crew_id === c.id && x.status !== 'done').length });
   const roles = [...new Set(o.crew.map((c) => c.role))];
   view.innerHTML = `<div class="pad">
-    <div class="head-row"><div><h1 class="display">Team</h1><p class="muted small">Assign people to shoots in a wedding's Functions tab, and to editing tasks.</p></div><button class="btn dark" data-add>+ Add member</button></div>
+    <div class="head-row"><div><h1 class="display">Team</h1><p class="muted small">Your photographers, editors and assistants. Give them editing tasks from any wedding.</p></div><button class="btn dark" data-add>+ Add member</button></div>
     <div class="stats">
       <div><b>${o.crew.length}</b><span>Members</span></div>
       <div><b>${o.crew.filter((c) => c.active).length}</b><span>Active</span></div>
-      <div><b>${o.events.filter((e) => e.date >= t && e.crew.length).length}</b><span>Upcoming shoots staffed</span></div>
-      <div><b class="${o.events.some((e) => e.date >= t && !e.crew.length) ? 'warn' : ''}">${o.events.filter((e) => e.date >= t && !e.crew.length).length}</b><span>Shoots with no crew</span></div>
+      <div><b>${o.tasks.filter((x) => x.status !== 'done' && x.crew_id).length}</b><span>Tasks assigned</span></div>
+      <div><b>${o.tasks.filter((x) => x.status !== 'done' && !x.crew_id).length}</b><span>Tasks not assigned</span></div>
     </div>
     ${o.crew.length ? `<div class="toolbar"><input type="search" class="search" placeholder="Search name, phone or email" aria-label="Search team" value="${esc(teamQ)}" />
       <div class="chips"><button class="chip-btn ${teamRole === 'all' ? 'on' : ''}" data-r="all">All</button>${roles.map((r) => `<button class="chip-btn ${teamRole === r ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>` : ''}
@@ -887,7 +785,7 @@ async function teamView(view) {
       const roleList = c.role && !ROLES.includes(c.role) ? [...ROLES, c.role] : ROLES;
       return `<li class="row tm ${c.active ? '' : 'inactive'}"><span class="av">${esc(initials(c.name))}</span>
         <span class="grow"><b>${esc(c.name)}</b>${c.active ? '' : ' <span class="badge">Inactive</span>'}
-          <small>${esc([c.phone, c.email].filter(Boolean).join(' · ') || 'No contact yet')} · ${w.shoots} upcoming shoot${w.shoots === 1 ? '' : 's'} · ${w.tasks} open task${w.tasks === 1 ? '' : 's'}</small>
+          <small>${esc([c.phone, c.email].filter(Boolean).join(' · ') || 'No contact yet')} · ${w.tasks} open task${w.tasks === 1 ? '' : 's'}</small>
           ${c.notes ? `<small class="tm-note">${esc(c.notes)}</small>` : ''}</span>
         <select data-role="${c.id}" aria-label="Role of ${esc(c.name)}">${roleList.map((r) => `<option ${r === c.role ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
         <span class="tm-act">
@@ -927,7 +825,7 @@ async function settingsView(view) {
   const s = session.studio || {}, u = session.user;
   const store = await api('/storage').catch(() => null);
   const sw = (name, label, help, on) => `<label class="switch"><input type="checkbox" name="${name}" ${on ? 'checked' : ''} /><i></i><span><b>${label}</b><small>${help}</small></span></label>`;
-  const sections = [['studio', 'Studio'], ['pay', 'Payments'], ['guests', 'Guests'], ['msg', 'Messages'], ['account', 'Account'], ['password', 'Password'], ['storage', 'Storage']];
+  const sections = [['studio', 'Studio'], ['guests', 'Guests'], ['msg', 'Messages'], ['account', 'Account'], ['password', 'Password'], ['storage', 'Storage']];
   view.innerHTML = `<div class="pad narrow settings">
     <h1 class="display">Settings</h1>
     <nav class="set-nav">${sections.map(([k, l]) => `<button data-jump="${k}">${l}</button>`).join('')}</nav>
@@ -936,9 +834,6 @@ async function settingsView(view) {
       ${field('Studio email', 'email', { type: 'email', value: s.email })}${field('City', 'city', { value: s.city, placeholder: 'Mumbai' })}
       ${field('Website or Instagram', 'website', { value: s.website, placeholder: 'instagram.com/yourstudio' })}${field('GSTIN (optional)', 'gstin', { value: s.gstin })}</div>
       <label class="field"><span>Address</span><textarea name="address" rows="2">${esc(s.address || '')}</textarea></label>
-      <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Save</button></form>
-    <form class="card" data-f="pay" id="set-pay" novalidate><h3>Payments</h3><p class="small muted">Couples see a "Pay by UPI" button for every payment you add to their wedding.</p>
-      ${field('UPI ID', 'upi_id', { value: s.upi_id, placeholder: 'yourstudio@okhdfc' })}
       <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Save</button></form>
     <form class="card" data-f="guests" id="set-guests" novalidate><h3>Guest photo search</h3>
       ${sw('guest_search', 'Guests can find their photos with a selfie', 'Turn off to pause the guest page for all weddings.', s.guest_search)}

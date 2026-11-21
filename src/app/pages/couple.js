@@ -22,6 +22,8 @@ export async function couplePage(root, p) {
     return;
   }
   const w = d.wedding;
+  // Clients only ever see their photo gallery, never a dashboard.
+  if (w.gallery_token) return go('/p/' + w.gallery_token, { replace: true });
   const days = w.start_date ? daysFromToday(w.start_date) : null;
   document.body.className = 'glass';
   if (w.cover_photo_id) document.body.style.setProperty('--glass-photo', `url(/api/photos/${w.cover_photo_id}/thumb)`);

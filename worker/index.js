@@ -650,24 +650,46 @@ async function servePhoto(req, env, user, id, kind, url) {
 }
 
 // ---------- shareable gallery (/p/<token>) ----------
-async function galleryView(env, user, token) {
+async function galleryView(env, user, token, key) {
   need(/^[a-f0-9]{24}$/.test(token), 404, 'Gallery not found');
   const w = await env.DB.prepare(
     `SELECT w.*, s.name AS studio, s.website AS studio_website, s.phone AS studio_phone FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.gallery_token = ?`
   ).bind(token).first();
   need(w, 404, 'Gallery not found');
   const owner = user?.role === 'photographer' && user.studio_id === w.studio_id;
-  const couple = user?.role === 'client' && user.id === w.client_user_id;
+  const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!key && key === w.invite_token);
   need(w.gallery_on || owner || couple, 404, 'This gallery is not shared yet');
+  const picks = couple ? (await env.DB.prepare('SELECT photo_id FROM picks WHERE wedding_id = ?').bind(w.id).all()).results.map((r) => r.photo_id) : [];
   const { results: photos } = await env.DB.prepare('SELECT id, event_id, width, height FROM photos WHERE wedding_id = ? ORDER BY event_id IS NULL, id').bind(w.id).all();
   const { results: events } = await env.DB.prepare('SELECT id, name, date FROM events WHERE wedding_id = ? ORDER BY date, time, id').bind(w.id).all();
   const used = new Set(photos.map((p) => p.event_id));
   return json({
     title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
     studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, download: !!w.gallery_download,
-    cover_id: w.cover_photo_id || photos[0]?.id || null, shared: !!w.gallery_on, preview: !w.gallery_on,
+    cover_id: w.cover_photo_id || photos[0]?.id || null, shared: !!w.gallery_on, preview: !w.gallery_on && !couple,
     sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,
+    client: couple, picks, picks_sent: couple ? !!w.picks_submitted_at : false,
   });
+}
+// The client sends their favourites from the gallery (client link carries the private key).
+async function gallerySendPicks(req, env, user, token) {
+  const b = await body(req);
+  const w = await env.DB.prepare('SELECT * FROM weddings WHERE gallery_token = ?').bind(token).first();
+  need(w, 404, 'Gallery not found');
+  const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!b.key && b.key === w.invite_token);
+  need(couple, 403, 'Only the couple can send favourites');
+  need(!w.picks_submitted_at, 409, 'Your favourites were already sent');
+  const { results } = await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ?').bind(w.id).all();
+  const valid = new Set(results.map((r) => r.id));
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number))].filter((id) => valid.has(id));
+  need(ids.length > 0, 400, 'Tap the heart on at least one photo first');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM picks WHERE wedding_id = ?').bind(w.id),
+    ...ids.map((id) => env.DB.prepare('INSERT INTO picks (wedding_id, photo_id) VALUES (?, ?)').bind(w.id, id)),
+    env.DB.prepare("UPDATE weddings SET picks_submitted_at = datetime('now'), status = 'editing' WHERE id = ?").bind(w.id),
+    env.DB.prepare('INSERT INTO tasks (wedding_id, title, due_date) VALUES (?, ?, ?)').bind(w.id, `Edit ${ids.length} photos picked by the couple`, ''),
+  ]);
+  return json({ ok: true, picks: ids.length });
 }
 
 // ---------- couple (client) ----------
@@ -846,7 +868,8 @@ async function api(req, env, url) {
   if ((r = p.match(/^\/photos\/(\d+)$/)) && m === 'DELETE') return deletePhoto(env, user, +r[1]);
   if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, user, +r[1], r[2], url);
 
-  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, user, r[1]);
+  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, user, r[1], url.searchParams.get('k'));
+  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})\/picks$/)) && m === 'POST') return gallerySendPicks(req, env, user, r[1]);
   if (p === '/client' && m === 'GET') return clientHome(env, user);
   if ((r = p.match(/^\/picks\/(\d+)$/)) && m === 'POST') return togglePick(req, env, user, +r[1]);
   if (p === '/client/picks/submit' && m === 'POST') return submitPicks(env, user);

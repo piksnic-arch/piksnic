@@ -374,10 +374,12 @@ body.glass .badge.done{background:rgba(150,230,170,.2);color:#d7f5df}
 body.glass .card{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.13);border-radius:10px}
 body.glass .card h3{font-weight:500;font-size:15px}
 body.glass .note{background:rgba(255,205,120,.14)}
-body.glass .tabs{border-color:rgba(255,255,255,.13)}
+body.glass .tabs{border:0;scrollbar-width:none;gap:2px}
+body.glass .tabs::-webkit-scrollbar{display:none}
 body.glass .tabs a{font-family:var(--mono);font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:rgba(255,255,255,.52);transition:color .25s}
 body.glass .tabs a:hover{color:#fff}
-body.glass .tabs a.on{color:#fff;border-color:#fff}
+body.glass .tabs a{border:0;border-radius:999px;padding:8px 14px}
+body.glass .tabs a.on{color:#fff;background:rgba(255,255,255,.14)}
 body.glass .wcard{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.13);border-radius:10px}
 body.glass .wcard:hover{border-color:rgba(255,255,255,.5)}
 body.glass .wc-body b{font-weight:400}
@@ -733,3 +735,30 @@ dialog.gal-view-dlg::backdrop{background:#0c0b0a}
 .gp-grid img:nth-child(even){aspect-ratio:4/5}
 @media (max-width:900px){.gs{grid-template-columns:1fr}.gs-prev-wrap{position:static;max-width:320px}}
 .gal-ini{display:block;white-space:nowrap}
+.gal-acts .gal-send{margin-left:6px;font:inherit;font-size:12.5px;letter-spacing:.02em;padding:8px 16px;border-radius:999px;border:1px solid currentColor;background:transparent;color:var(--g-ink);cursor:pointer;white-space:nowrap}
+.gal-acts .gal-send:hover{background:var(--g-ink);color:var(--g-bg)}
+.gal-acts .gal-send[disabled]{opacity:.55;cursor:default;background:transparent;color:var(--g-ink)}
+@media (max-width:900px){.gal-acts .gal-send{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;margin:0;padding:12px 22px;background:var(--g-ink);color:var(--g-bg);border-color:var(--g-ink);box-shadow:0 10px 30px rgba(0,0,0,.25)}.gal-acts .gal-send[disabled]{opacity:.8;background:var(--g-ink);color:var(--g-bg)}}
+/* Guest selfie page in the gallery look */
+body.guest-gal{min-height:100vh}
+.gg-hero{position:relative;height:44vh;min-height:300px;display:grid;place-items:center;text-align:center;color:#fff;overflow:hidden;background:#2a2622}
+.gg-hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;animation:galzoom 2.4s cubic-bezier(.2,.7,.2,1) both}
+.gg-hero.plain{background:var(--g-bg);color:var(--g-ink)}
+.gg-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.18),rgba(0,0,0,.42))}
+.gg-hero.plain .gg-shade{display:none}
+.gg-hero .gal-frame{inset:14px}
+.gg-text{position:relative;padding:0 24px}
+.gg-text h1{font-family:var(--serif);font-weight:400;font-size:clamp(40px,6vw,64px);line-height:1;margin:6px 0 12px;letter-spacing:-.01em}
+.gg-eyebrow,.gg-date{font-size:10.5px;letter-spacing:.28em;text-transform:uppercase;opacity:.9;margin:0}
+body.guest-gal .guest{position:relative;margin-top:-56px;padding-bottom:70px}
+body.guest-gal .g-card,body.guest-gal .g-results{background:var(--g-bg);border:0;border-radius:2px;padding:34px 30px;box-shadow:0 30px 60px -30px rgba(36,33,29,.25)}
+body.guest-gal .g-card h2,body.guest-gal .g-results h2{font-family:var(--serif);font-weight:400;font-size:34px;letter-spacing:-.01em;margin-bottom:8px}
+body.guest-gal .muted{color:var(--g-mute)}
+body.guest-gal .field span{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--g-mute)}
+body.guest-gal .field input{background:transparent;border:0;border-bottom:1px solid var(--g-line);border-radius:0;padding-left:0}
+body.guest-gal .btn{border-radius:2px;letter-spacing:.14em;text-transform:uppercase;font-size:11.5px;font-weight:500}
+body.guest-gal .btn.dark{background:var(--g-ink);color:var(--g-bg)}
+body.guest-gal .btn.ghost{border-color:var(--g-line);color:var(--g-ink)}
+body.guest-gal .btn.wa{background:transparent;border-color:var(--g-line);color:var(--g-ink)}
+body.guest-gal .link{color:var(--g-ink)}
+@media (max-width:600px){body.guest-gal .g-card,body.guest-gal .g-results{padding:26px 20px}}
