@@ -7,6 +7,7 @@ import {
 } from '../ui.js';
 import { go, logout, session, loadSession } from '../main.js';
 import { gridHtml, lightbox } from '../gallery.js';
+import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
   ['', 'Today'], ['calendar', 'Calendar'], ['weddings', 'Weddings'], ['payments', 'Payments'], ['team', 'Team'], ['settings', 'Settings'],
@@ -16,77 +17,30 @@ const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
 
 let app, parts;
 
-// Line icons for the side menu (24px, white strokes).
-const ICONS = {
-  '': '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>',
-  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.3" fill="currentColor" stroke="none"/>',
-  weddings: '<circle cx="9" cy="14" r="5.5"/><circle cx="15" cy="14" r="5.5"/><path d="M10.5 4.5L12 3l1.5 1.5L12 6z"/>',
-  payments: '<path d="M7 4.5h10M7 9h10M7 4.5c5.5 0 6.5 9-.5 9L14 20"/>',
-  team: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.6-3.4 2.8-5.2 5.5-5.2s4.9 1.8 5.5 5.2"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16.5 14.4c2.2.1 3.6 1.6 4 4.6"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8l1.6 2.4 2.8-.7.7 2.8 2.4 1.6-1.3 2.6 1.3 2.6-2.4 1.6-.7 2.8-2.8-.7L12 21.2l-1.6-2.4-2.8.7-.7-2.8-2.4-1.6L5.8 12 4.5 9.4l2.4-1.6.7-2.8 2.8.7z"/>',
-};
-const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
-
-// The side menu: a thin line near the left edge with one small dot per page.
-// Moving the mouse along it swells the nearby dots into icons (like a dock) and names the one under the pointer.
+// The page frame stays on screen between pages; only the centre card changes.
 function sideShell(section) {
+  const studio = session.studio?.name || 'Your Studio';
   app.innerHTML = `
   <div class="dash">
-    <aside class="side" aria-label="Menu">
-      <div class="rail">
-        <span class="rail-line" aria-hidden="true"></span><span class="rail-glow" aria-hidden="true"></span>
-        <nav class="rail-nav">${NAV.map(([k, l]) => `<a href="/studio${k ? '/' + k : ''}" data-link data-k="${k}" class="rail-item ${section === k ? 'on' : ''}" aria-label="${l}"><span class="ri">${icon(k)}</span><span class="rl">${l}</span></a>`).join('')}</nav>
-        <button class="rail-item rail-me" data-act="logout" aria-label="Log out"><span class="ri"><b>${esc(initials(session.user.name))}</b></span><span class="rl">${esc(session.user.name)} · Log out</span></button>
-      </div>
-    </aside>
+    ${frameHtml({
+      brand: studio, home: '/studio', active: section,
+      items: NAV.map(([k, l]) => [`/studio${k ? '/' + k : ''}`, l, k]),
+      left: 'Weddings, shoots, picks<br>and payments, in one<br>calm place.',
+      right: `<span>© ${new Date().getFullYear()} ${esc(studio)}</span><span>${esc(session.user.name)} / <button data-act="logout">Log out</button></span>`,
+    })}
     <main class="dash-main" id="view"></main>
   </div>`;
   app.querySelector('[data-act=logout]').onclick = logout;
-  const rail = app.querySelector('.rail');
-  const items = () => [...rail.querySelectorAll('.rail-item')];
-  let frame = 0;
-  rail.addEventListener('mousemove', (e) => {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      let near = null, best = 1e9;
-      for (const it of items()) {
-        const r = it.getBoundingClientRect();
-        const dist = Math.abs(e.clientY - (r.top + r.height / 2));
-        const t = Math.max(0, 1 - dist / 110);
-        it.style.setProperty('--s', (t * t * (3 - 2 * t)).toFixed(3));
-        if (dist < best) { best = dist; near = it; }
-      }
-      items().forEach((it) => it.classList.toggle('near', it === near && best < 34));
-      rail.classList.add('awake');
-      glideTo(best < 34 ? near : rail.querySelector('.rail-item.on'));
-    });
-  });
-  rail.addEventListener('mouseleave', () => {
-    cancelAnimationFrame(frame);
-    items().forEach((it) => { it.style.setProperty('--s', 0); it.classList.remove('near'); });
-    rail.classList.remove('awake');
-    glideTo(rail.querySelector('.rail-item.on'));
-  });
-  window.addEventListener('resize', () => glideTo(app.querySelector('.rail-item.on')));
-}
-
-// The bright part of the line slides to the open (or hovered) page.
-function glideTo(it) {
-  const rail = app.querySelector('.rail');
-  if (!rail) return;
-  if (!it) { rail.style.setProperty('--ga', 0); return; }
-  const rr = rail.getBoundingClientRect(), r = it.getBoundingClientRect();
-  rail.style.setProperty('--gy', `${r.top - rr.top + r.height / 2}px`);
-  rail.style.setProperty('--ga', 1);
+  wireFrame(app);
 }
 
 export async function studioPage(root, p) {
   app = root; parts = p;
   const section = parts[0] || '';
   document.body.className = 'glass';
-  if (!app.querySelector('.dash .rail-nav')) sideShell(section);
-  app.querySelectorAll('.rail-nav a').forEach((a) => a.classList.toggle('on', a.dataset.k === section));
-  requestAnimationFrame(() => glideTo(app.querySelector('.rail-nav a.on')));
+  if (!app.querySelector('.dash .fr-nav')) sideShell(section);
+  else wireFrame(app);
+  setActive(app, section);
   const view = app.querySelector('#view');
   const key = parts.join('/');
   if (view.dataset.key !== key) { view.dataset.key = key; view.innerHTML = '<p class="muted pad">Loading…</p>'; }

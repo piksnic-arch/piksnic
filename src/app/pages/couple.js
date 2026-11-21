@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { api, esc, rupees, fmtDate, fmtRange, fmtTime, daysFromToday, toast, confirmBox, copyText, waLink } from '../ui.js';
 import { go, logout, session } from '../main.js';
 import { gridHtml, lightbox, downloadAll } from '../gallery.js';
+import { frameHtml, wireFrame } from '../frame.js';
 
 const TABS = [['', 'Our wedding'], ['photos', 'Photos'], ['payments', 'Payments']];
 const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
@@ -26,20 +27,24 @@ export async function couplePage(root, p) {
   if (w.cover_photo_id) document.body.style.setProperty('--glass-photo', `url(/api/photos/${w.cover_photo_id}/thumb)`);
   app.innerHTML = `
   <div class="couple">
-    <header class="c-top">
-      <span class="wordmark"><b>${esc(d.studio.name)}</b></span>
-      <nav class="tabs">${TABS.map(([k, l]) => `<a href="/couple${k ? '/' + k : ''}" data-link class="${tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
-      <button class="link" data-out>Log out</button>
-    </header>
-    <section class="c-hero">
-      <p class="eyebrow">${days > 0 ? `${days} days to go` : days === 0 ? 'Today is the day' : 'Married'}</p>
-      <h1 class="display">${esc(w.couple)}</h1>
-      <p class="muted">${fmtRange(w.start_date, w.end_date)}${w.venue ? ' · ' + esc(w.venue) : ''}${w.city ? ', ' + esc(w.city) : ''}</p>
-    </section>
-    <main class="pad" id="ctab"></main>
+    ${frameHtml({
+      brand: d.studio.name, home: '/couple', active: tab,
+      items: TABS.map(([k, l]) => [`/couple${k ? '/' + k : ''}`, l, k]),
+      left: `${esc(w.couple)}<br>${esc(fmtRange(w.start_date, w.end_date))}${w.city ? '<br>' + esc(w.city) : ''}`,
+      right: `<span>© ${new Date().getFullYear()} ${esc(d.studio.name)}</span><span>${esc(session.user.name)} / <button data-out>Log out</button></span>`,
+    })}
+    <main class="pad" id="ctab">
+      <section class="c-hero">
+        <p class="eyebrow">${days > 0 ? `${days} days to go` : days === 0 ? 'Today is the day' : 'Married'}</p>
+        <h1 class="display">${esc(w.couple)}</h1>
+        <p class="muted">${fmtRange(w.start_date, w.end_date)}${w.venue ? ' · ' + esc(w.venue) : ''}${w.city ? ', ' + esc(w.city) : ''}</p>
+      </section>
+      <div id="cbody"></div>
+    </main>
   </div>`;
+  wireFrame(app);
   app.querySelector('[data-out]').onclick = logout;
-  const el = app.querySelector('#ctab');
+  const el = app.querySelector('#cbody');
   if (tab === 'photos') photosTab(el, d);
   else if (tab === 'payments') paymentsTab(el, d);
   else homeTab(el, d);
