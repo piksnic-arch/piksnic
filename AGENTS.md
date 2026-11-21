@@ -1,15 +1,15 @@
 # Studio app
 
-Wedding photography SaaS: photographer dashboard, couple page, guest selfie search.
+Photography SaaS for any shoot (weddings first, also portraits, events, families, brands): photographer dashboard, client gallery, guest selfie search. A "project" in the UI is a `weddings` row (with `kind`), under `/studio/weddings`.
 
 - `index.html` + `src/app/` — the app (plain JS, Vite). Pages in `src/app/pages/`: landing, auth (signup/login/invite), studio (photographer), couple, guest.
 - `worker/index.js` — server code (Cloudflare Worker, API under `/api/*`), copied to `dist/_worker.js` on build.
 - `migrations/` — D1 (SQLite) database. Never edit a published migration; add the next file.
 - `prototype.html` + `src/main.js` + `src/style.css` — the earlier static design prototype, kept at `/prototype.html`.
 - Face recognition runs in the browser (`@vladmandic/face-api`, models in `public/models`); the server only compares 128-number face codes (threshold in `worker/index.js`).
-- Studio menu: Dashboard, Calendar (wedding days + `calendar_items`), Weddings (tabs per wedding: Overview, Photos, Gallery, Tasks, Guests), Storage, Team, Settings. No functions/crew picking or payments in the UI any more (tables still exist).
+- Studio menu: Dashboard, Calendar (wedding days + `calendar_items`), Projects (list shows each project's photos, client selections, editing progress and share buttons; tabs per project: Overview, Photos, Gallery, Tasks, Guests), Storage, Team, Settings. No functions/crew picking or payments in the UI any more (tables still exist).
 - Clients only ever see the gallery: private client link `/p/<token>?k=<invite_token>` adds "Send favourites" (POST `/api/gallery/:token/picks`); logged-in couples are redirected to their gallery. Guest page `/g/CODE` uses the gallery look.
-- Shareable gallery `/p/<gallery_token>` (`src/app/pages/gallery-page.js`, API `/api/gallery/:token`, photos via `?gk=`); set up in each wedding's Gallery tab (share on/off, name, subtitle, look ivory/sand/noir, banner + position, downloads).
+- Shareable gallery `/p/<gallery_token>` (`src/app/pages/gallery-page.js`, API `/api/gallery/:token`, photos via `?gk=`); Pixieset-style design set in each project's Gallery tab with a live iframe preview (`?embed&d_*` overrides): cover inset/full/split, font modern/classic, colour ivory/sand/noir, photo size regular/large, spacing airy/tight, cover photo + position, downloads. "Add sample photos" only shows with `?samples` in the address (for tests).
 - Photos are stored as blobs in D1 (fine for testing; move to R2/object storage before real customers).
 
 - Install: `npm install`

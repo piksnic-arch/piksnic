@@ -1,5 +1,6 @@
-// Photographer pages: Dashboard, Calendar (shoots, bookings, events, reminders), Weddings (all weddings, photos,
-// client picks and editing; each wedding has overview, photos, gallery, tasks, guests), Storage, Team and Settings.
+// Photographer pages: Dashboard, Calendar (shoots, bookings, events, reminders), Projects (any shoot: weddings,
+// portraits, events…; each has overview, photos, gallery, tasks, guests; client picks and editing), Storage, Team, Settings.
+// Internally a project is still a "wedding" row and lives under /studio/weddings.
 import QRCode from 'qrcode';
 import {
   api, esc, rupees, fmtDate, fmtRange, fmtTime, today, daysFromToday, initials, toast, modal, confirmBox,
@@ -10,7 +11,7 @@ import { gridHtml, lightbox } from '../gallery.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
-  ['', 'Dashboard'], ['calendar', 'Calendar'], ['weddings', 'Weddings'], ['storage', 'Storage'], ['team', 'Team'], ['settings', 'Settings'],
+  ['', 'Dashboard'], ['calendar', 'Calendar'], ['weddings', 'Projects'], ['storage', 'Storage'], ['team', 'Team'], ['settings', 'Settings'],
 ];
 const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
 
@@ -24,7 +25,7 @@ function sideShell(section) {
     ${frameHtml({
       brand: studio, home: '/studio', active: section,
       items: NAV.map(([k, l]) => [`/studio${k ? '/' + k : ''}`, l, k]),
-      left: 'Weddings, galleries, picks<br>and photos, in one<br>calm place.',
+      left: 'Shoots, galleries, picks<br>and photos, in one<br>calm place.',
       right: `<span>© ${new Date().getFullYear()} ${esc(studio)}</span><span>${esc(session.user.name)} / <button data-act="logout">Log out</button></span>`,
     })}
     <main class="dash-main" id="view"></main>
@@ -63,34 +64,39 @@ export async function studioPage(root, p) {
 }
 const refresh = () => studioPage(app, parts);
 
-// ---------- new / edit wedding ----------
-// "Upload photos": pick which wedding, then open its Photos tab (a new wedding first if there is none).
+// ---------- new / edit project ----------
+// "Upload photos": pick which project, then open its Photos tab (a new project first if there is none).
 function uploadPhotos(weddings) {
-  if (!weddings.length) { toast('Add the wedding first, then its photos'); return newWedding('photos'); }
+  if (!weddings.length) { toast('Add the project first, then its photos'); return newWedding('photos'); }
   if (weddings.length === 1) return go(`/studio/weddings/${weddings[0].id}/photos`);
   modal({
     title: 'Upload photos to…', submitLabel: 'Continue',
-    html: `<label class="field"><span>Wedding</span><select name="wid">${weddings.map((w) => `<option value="${w.id}">${esc(w.couple)} · ${fmtRange(w.start_date, w.end_date)}</option>`).join('')}</select></label>`,
+    html: `<label class="field"><span>Project</span><select name="wid">${weddings.map((w) => `<option value="${w.id}">${esc(w.couple)} · ${fmtRange(w.start_date, w.end_date)}</option>`).join('')}</select></label>`,
     onSubmit: (d) => go(`/studio/weddings/${d.wid}/photos`),
   });
 }
 
+const KINDS = ['Wedding', 'Pre-wedding', 'Engagement', 'Birthday', 'Baby & family', 'Maternity', 'Portrait', 'Fashion', 'Corporate event', 'Product & brand', 'Other'];
+const kindSelect = (v = 'Wedding') => `<label class="field"><span>Type of shoot</span><select name="kind">${(KINDS.includes(v) ? KINDS : [v, ...KINDS]).map((k) => `<option ${k === v ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>`;
+
 function newWedding(after = 'photos') {
   modal({
-    title: 'New wedding', submitLabel: 'Create wedding', wide: true,
+    title: 'New project', submitLabel: 'Create project', wide: true,
     html: `<div class="grid2">
-      ${field("Client's name", 'client_name', { required: true, placeholder: 'Ananya Sharma' })}
+      ${field('Project name', 'couple', { required: true, placeholder: 'e.g. Ananya & Rohan, or Mehta family' })}
+      ${kindSelect()}
+      ${field("Client's name", 'client_name', { placeholder: 'Ananya Sharma' })}
       ${field('City', 'city', { placeholder: 'Udaipur' })}
       ${field('First day', 'start_date', { type: 'date' })}
       ${field('Last day', 'end_date', { type: 'date' })}
     </div>`,
     onSubmit: async (d) => {
-      if (!d.client_name?.trim()) throw new Error("Please enter the client's name");
-      d.couple = d.client_name.trim();
+      if (!d.couple?.trim()) throw new Error('Please give the project a name');
+      d.couple = d.couple.trim();
       if (d.end_date && d.start_date && d.end_date < d.start_date) throw new Error('The last day is before the first day');
       if (!d.end_date) d.end_date = d.start_date;
       const r = await api('/weddings', { method: 'POST', body: d });
-      toast('Wedding created');
+      toast('Project created');
       go(`/studio/weddings/${r.id}/${after}`);
     },
   });
@@ -98,9 +104,10 @@ function newWedding(after = 'photos') {
 
 function editWedding(w) {
   modal({
-    title: 'Edit wedding', wide: true,
+    title: 'Edit project', wide: true,
     html: `<div class="grid2">
-      ${field("Couple's names", 'couple', { required: true, value: w.couple })}
+      ${field('Project name', 'couple', { required: true, value: w.couple })}
+      ${kindSelect(w.kind)}
       ${field('City', 'city', { value: w.city })}
       ${field('Venue', 'venue', { value: w.venue })}
       ${field('Package amount (₹)', 'package_amount', { type: 'number', value: w.package_amount || '' })}
@@ -111,7 +118,7 @@ function editWedding(w) {
       ${field("Client's email", 'client_email', { type: 'email', value: w.client_email })}
     </div>`,
     onSubmit: async (d) => {
-      if (!d.couple?.trim()) throw new Error("Please enter the couple's names");
+      if (!d.couple?.trim()) throw new Error('Please give the project a name');
       await api('/weddings/' + w.id, { method: 'PATCH', body: d });
       toast('Saved');
       refresh();
@@ -146,10 +153,10 @@ async function todayView(view) {
   view.innerHTML = `<div class="pad">
     <div class="head-row"><h1 class="display">${hello}, <em>${esc(name)}.</em></h1>
       <div class="btns"><button class="btn ghost" data-upload>Upload photos</button></div></div>
-    <p class="lead muted">${upcoming.length ? `${upcoming.length} wedding${upcoming.length > 1 ? 's' : ''} in the next 30 days.` : 'No weddings in the next 30 days.'}</p>
+    <p class="lead muted">${upcoming.length ? `${upcoming.length} shoot${upcoming.length > 1 ? 's' : ''} in the next 30 days.` : 'No shoots in the next 30 days.'}</p>
 
     <div class="stats">
-      <div><b>${o.weddings.filter((w) => w.end_date >= t).length}</b><span>Upcoming weddings</span></div>
+      <div><b>${o.weddings.filter((w) => w.end_date >= t).length}</b><span>Upcoming shoots</span></div>
       <div><b>${o.weekPhotos.toLocaleString('en-IN')}</b><span>Photos uploaded this week</span></div>
       <div><b>${o.tasks.filter((x) => x.status !== 'done').length}</b><span>Editing tasks open</span></div>
       <div><b>${guests}</b><span>Guests found their photos</span></div>
@@ -179,7 +186,7 @@ async function todayView(view) {
         ${picksWaiting.length ? `<h2 class="h2">Couples' picks to edit</h2><ul class="rows">${picksWaiting.map((w) => `
           <li><a class="row" href="/studio/weddings/${w.id}/photos" data-link><span class="grow"><b>${esc(w.couple)}</b><small>${w.pick_count} photos picked</small></span><span>›</span></a></li>`).join('')}</ul>` : ''}
 
-        <h2 class="h2">Weddings</h2>
+        <h2 class="h2">Projects</h2>
         <ul class="rows">${o.weddings.slice(0, 5).map((w) => `
           <li><a class="row" href="/studio/weddings/${w.id}" data-link><span class="grow"><b>${esc(w.couple)}</b><small>${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</small></span><span class="badge">${statusLabel[w.status] || w.status}</span></a></li>`).join('')}</ul>
       </section>
@@ -194,7 +201,7 @@ async function todayView(view) {
 }
 
 // ---------- Calendar: small month, any year/month/day, colour-coded entries ----------
-const KIND = { shoot: 'Wedding', booking: 'Booking', event: 'Event', reminder: 'Reminder' };
+const KIND = { shoot: 'Shoot', booking: 'Booking', event: 'Event', reminder: 'Reminder' };
 const MONTH_NAMES = [...Array(12)].map((_, i) => new Date(2000, i, 1).toLocaleString('en-IN', { month: 'long' }));
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const localToday = () => ymd(new Date());
@@ -205,7 +212,7 @@ function calJump(date) {
   cal = { hide: cal?.hide || new Set(), y: d.getFullYear(), m: d.getMonth(), sel: date };
 }
 
-// Wedding days plus the bookings, events and reminders added by hand, sorted by date and time.
+// Shoot days plus the bookings, events and reminders added by hand, sorted by date and time.
 function calEntries(o) {
   const wById = Object.fromEntries(o.weddings.map((w) => [w.id, w]));
   const list = [];
@@ -327,8 +334,8 @@ async function calendarView(view) {
   draw();
 }
 
-// ---------- Weddings: weddings, all photos, client picks and editing in one place ----------
-let wTab = 'all', wQ = '', wSt = 'all', phW = '', phPicks = false;
+// ---------- Projects: every shoot with its photos, client selections, editing progress and sharing ----------
+let wTab = 'all', wQ = '', wSt = 'all', phW = '';
 async function weddingsView(view) {
   const [o, photos] = await Promise.all([api('/overview'), api('/photos')]);
   const wById = Object.fromEntries(o.weddings.map((w) => [w.id, w]));
@@ -337,14 +344,15 @@ async function weddingsView(view) {
     const ts = o.tasks.filter((x) => x.wedding_id === w.id), done = ts.filter((x) => x.status === 'done').length;
     return { n: ts.length, done, pct: ts.length ? Math.round((done * 100) / ts.length) : w.status === 'delivered' ? 100 : 0 };
   };
-  const pickState = (w) => (w.picks_submitted_at ? `${w.pick_count} picked · sent ${fmtDate(w.picks_submitted_at.slice(0, 10))}`
-    : w.pick_count ? `${w.pick_count} picked · still choosing` : w.client_user_id ? 'Not started' : 'Couple not invited yet');
+  const pickState = (w) => (w.picks_submitted_at ? `Sent ${fmtDate(w.picks_submitted_at.slice(0, 10))}`
+    : w.pick_count ? 'Still choosing' : w.gallery_on ? 'Waiting for client' : 'Share the gallery first');
   const pbar = (p) => `<span class="pbar" title="${p.pct}% done"><i style="width:${p.pct}%"></i></span><small>${p.n ? `${p.done}/${p.n} tasks` : 'No tasks'}</small>`;
-  const tabs = [['all', 'Weddings', o.weddings.length], ['photos', 'All photos', photos.length], ['picks', 'Client picks', o.weddings.filter((w) => w.pick_count).length], ['editing', 'Editing', o.tasks.filter((x) => x.status !== 'done').length]];
+  if (wTab === 'photos') wTab = 'all';
+  const tabs = [['all', 'All projects', o.weddings.length], ['picks', 'Client picks', o.weddings.filter((w) => w.pick_count).length], ['editing', 'Editing', o.tasks.filter((x) => x.status !== 'done').length]];
 
   view.innerHTML = `<div class="pad">
-    <div class="head-row"><h1 class="display">Weddings</h1>
-      <div class="btns"><button class="btn ghost" data-upload>Upload photos</button><button class="btn dark" data-new>+ New wedding</button></div></div>
+    <div class="head-row"><h1 class="display">Projects</h1>
+      <div class="btns"><button class="btn ghost" data-upload>Upload photos</button><button class="btn dark" data-new>+ New project</button></div></div>
     <nav class="seg" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-wt="${k}" class="${wTab === k ? 'on' : ''}" aria-selected="${wTab === k}">${l} <small>${n}</small></button>`).join('')}</nav>
     <div id="wbody"></div></div>`;
   view.querySelector('[data-new]').onclick = () => newWedding();
@@ -358,50 +366,49 @@ async function weddingsView(view) {
   }));
 
   if (wTab === 'all') {
-    body.innerHTML = `<div class="toolbar"><input type="search" placeholder="Search couple, city or client" class="search" aria-label="Search weddings" value="${esc(wQ)}" />
+    body.innerHTML = `<div class="toolbar"><input type="search" placeholder="Search name, type, city or client" class="search" aria-label="Search projects" value="${esc(wQ)}" />
       <div class="chips">${['all', 'booked', 'shot', 'editing', 'delivered'].map((s) => `<button class="chip-btn ${s === wSt ? 'on' : ''}" data-st="${s}">${s === 'all' ? 'All' : statusLabel[s]}</button>`).join('')}</div></div>
       <div id="wlist"></div>`;
     const list = body.querySelector('#wlist');
+    const byW = {};
+    photos.forEach((p) => (byW[p.wedding_id] ||= []).push(p));
+    const clientLink = (w) => `${location.origin}/p/${w.gallery_token}?k=${w.invite_token}`;
     const draw = () => {
-      const rows = o.weddings.filter((w) => (wSt === 'all' || w.status === wSt) && `${w.couple} ${w.city} ${w.client_name}`.toLowerCase().includes(wQ));
-      list.innerHTML = rows.length ? `<div class="wtable">
-        <div class="wt-h"><span>Wedding</span><span>Status</span><span>Photos</span><span>Client picks</span><span>Editing</span></div>
-        ${rows.map((w) => `<div class="wt-r">
-          <a class="wt-name wcard" href="/studio/weddings/${w.id}" data-link><span class="wt-img">${w.cover_photo_id ? `<img src="/api/photos/${w.cover_photo_id}/thumb" alt="" loading="lazy" />` : esc(initials(w.couple))}</span>
-            <span><b>${esc(w.couple)}</b><small>${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</small></span></a>
-          ${statusSel(w)}
-          <a class="wt-num" href="/studio/weddings/${w.id}/photos" data-link>${w.photo_count.toLocaleString('en-IN')}</a>
-          <span class="small">${pickState(w)}</span>
-          <span class="wt-prog">${pbar(progress(w))}</span>
-        </div>`).join('')}</div>` : `<p class="muted">${o.weddings.length ? 'No weddings match.' : 'No weddings yet. Add your first one.'}</p>`;
+      const rows = o.weddings.filter((w) => (wSt === 'all' || w.status === wSt) && `${w.couple} ${w.kind} ${w.city} ${w.client_name}`.toLowerCase().includes(wQ));
+      list.innerHTML = rows.length ? `<div class="pj-list">${rows.map((w) => {
+        const ps = byW[w.id] || [], pr = progress(w), more = ps.length - 5;
+        return `<article class="pj">
+          <a class="pj-cover" href="/studio/weddings/${w.id}" data-link aria-label="Open ${esc(w.couple)}">${w.cover_photo_id || ps[0] ? `<img src="/api/photos/${w.cover_photo_id || ps[0].id}/thumb" alt="" loading="lazy" />` : `<span>${esc(initials(w.couple))}</span>`}</a>
+          <div class="pj-body">
+            <div class="pj-head"><a class="wcard" href="/studio/weddings/${w.id}" data-link><b>${esc(w.couple)}</b>
+              <small>${esc([w.kind || 'Wedding', fmtRange(w.start_date, w.end_date), w.city].filter(Boolean).join(' · '))}</small></a>${statusSel(w)}</div>
+            <div class="pj-stats">
+              <a class="pj-stat" href="/studio/weddings/${w.id}/photos" data-link><span class="label">Photos</span>
+                ${ps.length ? `<span class="pj-strip">${ps.slice(0, 5).map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" />`).join('')}${more > 0 ? `<i>+${more}</i>` : ''}</span>` : '<b>None yet</b>'}</a>
+              <a class="pj-stat" href="/studio/weddings/${w.id}/photos" data-link><span class="label">Client selections</span><b>${w.pick_count || 0} <em>${pickState(w)}</em></b></a>
+              <a class="pj-stat" href="/studio/weddings/${w.id}/tasks" data-link><span class="label">Editing</span><span class="wt-prog">${pbar(pr)}</span></a>
+            </div>
+            <div class="pj-share">${w.gallery_on
+              ? `<span class="pj-dot on">Gallery shared</span>
+                <button class="btn sm ghost" data-copylink="${esc(clientLink(w))}">Copy client link</button>
+                <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${clientLink(w)}`))}">WhatsApp</a>
+                <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a>`
+              : `<span class="pj-dot">Not shared</span>${ps.length ? `<button class="btn sm ghost" data-sharenow="${w.id}">Share gallery</button>` : `<a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Upload photos</a>`}`}
+              <a class="link small" href="/studio/weddings/${w.id}/gallery" data-link>Gallery design</a></div>
+          </div></article>`;
+      }).join('')}</div>` : `<p class="muted">${o.weddings.length ? 'No projects match.' : 'No projects yet. Add your first one.'}</p>`;
       wireStatus(list);
+      list.querySelectorAll('[data-copylink]').forEach((b) => (b.onclick = () => copyText(b.dataset.copylink)));
+      list.querySelectorAll('[data-sharenow]').forEach((b) => (b.onclick = async () => {
+        const w = wById[b.dataset.sharenow];
+        await api('/weddings/' + w.id, { method: 'PATCH', body: { gallery_on: true } });
+        w.gallery_on = 1; draw(); copyText(clientLink(w)); toast('Gallery shared. Client link copied');
+      }));
     };
     body.querySelector('.search').addEventListener('input', (e) => { wQ = e.target.value.toLowerCase().trim(); draw(); });
     body.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => {
       wSt = b.dataset.st; body.querySelectorAll('[data-st]').forEach((x) => x.classList.toggle('on', x === b)); draw();
     }));
-    draw();
-  }
-
-  if (wTab === 'photos') {
-    let limit = 120;
-    body.innerHTML = `<div class="toolbar"><select data-pw aria-label="Wedding"><option value="">All weddings</option>${o.weddings.filter((w) => w.photo_count).map((w) => `<option value="${w.id}" ${String(w.id) === phW ? 'selected' : ''}>${esc(w.couple)} (${w.photo_count})</option>`).join('')}</select>
-      <div class="chips"><button class="chip-btn ${phPicks ? '' : 'on'}" data-pp="0">All photos</button><button class="chip-btn ${phPicks ? 'on' : ''}" data-pp="1">Couple's picks only</button></div></div>
-      <div id="pgrid"></div>`;
-    const box = body.querySelector('#pgrid');
-    const draw = () => {
-      const rows = photos.filter((p) => (!phW || String(p.wedding_id) === phW) && (!phPicks || p.picked));
-      const shown = rows.slice(0, limit);
-      box.innerHTML = rows.length ? `<p class="small muted">${rows.length.toLocaleString('en-IN')} photo${rows.length === 1 ? '' : 's'}${phPicks ? ' picked by couples' : ''}</p>
-        ${gridHtml(shown, photoSrc, (p) => `${p.picked ? '<span class="ph-heart" title="Picked by the couple">♥</span>' : ''}<span class="ph-info">${esc(wById[p.wedding_id]?.couple || '')}${p.event_name ? ' · ' + esc(p.event_name) : ''}</span>`)}
-        ${rows.length > limit ? '<p class="center"><button class="btn ghost" data-more>Show more</button></p>' : ''}`
-        : `<p class="muted">${photos.length ? 'No photos here.' : 'No photos uploaded yet.'}</p>`;
-      box.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => lightbox(shown, +img.dataset.open, photoSrc,
-        (p) => `<a class="btn sm ghost light" href="/studio/weddings/${p.wedding_id}/photos">Open wedding</a>`)));
-      box.querySelector('[data-more]')?.addEventListener('click', () => { limit += 120; draw(); });
-    };
-    body.querySelector('[data-pw]').onchange = (e) => { phW = e.target.value; draw(); };
-    body.querySelectorAll('[data-pp]').forEach((b) => (b.onclick = () => { phPicks = b.dataset.pp === '1'; body.querySelectorAll('[data-pp]').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
     draw();
   }
 
@@ -413,15 +420,15 @@ async function weddingsView(view) {
           ${w.picks_submitted_at ? '<span class="badge done">Ready to edit</span>' : w.pick_count ? '<span class="badge doing">Choosing</span>' : ''}
           <a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Open photos</a></div>
         ${picked.length ? `<div class="pk-strip">${picked.slice(0, 10).map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" />`).join('')}${picked.length > 10 ? `<span>+${picked.length - 10}</span>` : ''}</div>` : ''}</li>`;
-    }).join('')}</ul>` : '<p class="muted">No weddings yet.</p>';
+    }).join('')}</ul>` : '<p class="muted">No projects yet.</p>';
   }
 
   if (wTab === 'editing') {
     const active = o.weddings.filter((w) => w.status !== 'delivered' || o.tasks.some((x) => x.wedding_id === w.id && x.status !== 'done'));
     const cols = [['todo', 'To do'], ['doing', 'In progress'], ['done', 'Done']];
     const ts = o.tasks.filter((x) => !phW || String(x.wedding_id) === phW);
-    body.innerHTML = `<div class="ed-prog">${active.map((w) => `<div class="ed-row"><a href="/studio/weddings/${w.id}/tasks" data-link><b>${esc(w.couple)}</b></a>${statusSel(w)}<span class="wt-prog">${pbar(progress(w))}</span></div>`).join('') || '<p class="muted">No weddings in progress.</p>'}</div>
-      <div class="toolbar"><select data-ew aria-label="Wedding"><option value="">All weddings</option>${o.weddings.map((w) => `<option value="${w.id}" ${String(w.id) === phW ? 'selected' : ''}>${esc(w.couple)}</option>`).join('')}</select>
+    body.innerHTML = `<div class="ed-prog">${active.map((w) => `<div class="ed-row"><a href="/studio/weddings/${w.id}/tasks" data-link><b>${esc(w.couple)}</b></a>${statusSel(w)}<span class="wt-prog">${pbar(progress(w))}</span></div>`).join('') || '<p class="muted">Nothing in progress.</p>'}</div>
+      <div class="toolbar"><select data-ew aria-label="Wedding"><option value="">All projects</option>${o.weddings.map((w) => `<option value="${w.id}" ${String(w.id) === phW ? 'selected' : ''}>${esc(w.couple)}</option>`).join('')}</select>
         <button class="btn dark sm" data-addtask>+ Add task</button></div>
       <div class="board">${cols.map(([k, l]) => {
         const list = ts.filter((x) => x.status === k);
@@ -435,11 +442,11 @@ async function weddingsView(view) {
       await api('/tasks/' + s.dataset.ts, { method: 'PATCH', body: { status: s.value } }); toast('Task updated'); weddingsView(view);
     }));
     body.querySelector('[data-addtask]').onclick = () => {
-      if (!o.weddings.length) return toast('Add a wedding first');
+      if (!o.weddings.length) return toast('Add a project first');
       modal({
         title: 'New editing task',
-        html: `<label class="field"><span>Wedding</span><select name="wid">${o.weddings.map((w) => `<option value="${w.id}" ${String(w.id) === phW ? 'selected' : ''}>${esc(w.couple)}</option>`).join('')}</select></label>
-          ${field('Task', 'title', { required: true, placeholder: 'e.g. Colour-correct wedding day' })}
+        html: `<label class="field"><span>Project</span><select name="wid">${o.weddings.map((w) => `<option value="${w.id}" ${String(w.id) === phW ? 'selected' : ''}>${esc(w.couple)}</option>`).join('')}</select></label>
+          ${field('Task', 'title', { required: true, placeholder: 'e.g. Colour-correct the main day' })}
           <div class="grid2"><label class="field"><span>Who</span><select name="crew_id"><option value="">Nobody yet</option>${o.crew.filter((c) => c.active !== 0).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
           ${field('Due', 'due_date', { type: 'date' })}</div>`,
         onSubmit: async (d) => {
@@ -451,17 +458,17 @@ async function weddingsView(view) {
   }
 }
 
-// ---------- One wedding ----------
+// ---------- One project ----------
 const TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['guests', 'Guests']];
 
 async function weddingView(view, id, tab) {
   const d = await api('/weddings/' + id);
   const w = d.wedding;
   view.innerHTML = `<div class="pad">
-    <a href="/studio/weddings" data-link class="back">‹ All weddings</a>
+    <a href="/studio/weddings" data-link class="back">‹ All projects</a>
     <div class="head-row"><div><h1 class="display">${esc(w.couple)}</h1>
-      <p class="muted">${fmtRange(w.start_date, w.end_date)}${w.venue ? ' · ' + esc(w.venue) : ''}${w.city ? ', ' + esc(w.city) : ''}</p></div>
-      <div class="btns"><select class="status-sel" aria-label="Wedding status">${Object.entries(statusLabel).map(([k, l]) => `<option value="${k}" ${w.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <p class="muted">${esc(w.kind || 'Wedding')} · ${fmtRange(w.start_date, w.end_date)}${w.venue ? ' · ' + esc(w.venue) : ''}${w.city ? ', ' + esc(w.city) : ''}</p></div>
+      <div class="btns"><select class="status-sel" aria-label="Project status">${Object.entries(statusLabel).map(([k, l]) => `<option value="${k}" ${w.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <button class="btn ghost sm" data-edit>Edit</button></div></div>
     <nav class="tabs">${TABS.map(([k, l]) => `<a href="/studio/weddings/${id}/${k}" data-link class="${tab === k ? 'on' : ''}">${l}${k === 'photos' ? ` <small>${d.photos.length}</small>` : ''}</a>`).join('')}</nav>
     <div id="tab"></div></div>`;
@@ -489,7 +496,7 @@ async function overviewTab(el, d) {
       <h3>Client gallery</h3>
       ${w.gallery_on ? `<p class="muted">Send this link to ${esc(w.client_name || 'your client')}. They see only the photo gallery, and can heart photos and send you their favourites.</p>
           <div class="linkbox"><input readonly value="${esc(gallery)}" aria-label="Gallery link" /><button class="btn sm ghost" data-copy="${esc(gallery)}">Copy</button></div>
-          <div class="btns"><a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your wedding photos from ${session.studio?.name || 'us'} are ready: ${gallery}`))}">Send on WhatsApp</a>
+          <div class="btns"><a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${gallery}`))}">Send on WhatsApp</a>
           <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a></div>`
         : `<p class="muted">The gallery is not shared yet. Choose the banner and name, then turn on sharing.</p>
           <a class="btn sm dark" href="/studio/weddings/${w.id}/gallery" data-link>Set up the gallery</a>`}
@@ -503,14 +510,14 @@ async function overviewTab(el, d) {
           <div class="btns col"><button class="btn sm ghost" data-copy="${esc(guestUrl)}">Copy link</button>
           <a class="btn sm ghost" href="${qr}" download="guest-qr-${esc(w.guest_code)}.png">Download QR</a>
           <a class="btn sm ghost" href="/g/${esc(w.guest_code)}" target="_blank" rel="noopener">Open guest page</a>
-          <a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple}'s wedding with one selfie: ${guestUrl}`)}">Share on WhatsApp</a></div></div></div>
+          <a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple} with one selfie: ${guestUrl}`)}">Share on WhatsApp</a></div></div></div>
     </section>
   </div>
-  <p class="small"><button class="link danger-link" data-del>Delete this wedding</button></p>`;
+  <p class="small"><button class="link danger-link" data-del>Delete this project</button></p>`;
   el.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
   el.querySelector('[data-reopen]')?.addEventListener('click', async () => { await api(`/weddings/${w.id}/reopen-picks`, { method: 'POST' }); toast('The client can change their favourites again'); refresh(); });
   el.querySelector('[data-del]').addEventListener('click', async () => {
-    if (!(await confirmBox(`Delete ${w.couple} with all its photos and guests? This cannot be undone.`, 'Delete wedding'))) return;
+    if (!(await confirmBox(`Delete ${w.couple} with all its photos and guests? This cannot be undone.`, 'Delete project'))) return;
     await api('/weddings/' + w.id, { method: 'DELETE' }); toast('Wedding deleted'); go('/studio/weddings');
   });
 }
@@ -526,7 +533,7 @@ async function photosTab(el, d) {
     <div><b>Upload photos</b><p class="small muted">JPG or PNG. Faces are found automatically so guests can search with a selfie.</p></div>
     <select class="upl-ev" aria-label="Section" ${d.events.length ? '' : 'hidden'}>${d.events.length ? '' : '<option value="">No section</option>'}${d.events.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>
     <label class="btn dark">Choose photos<input type="file" accept="image/*" multiple hidden class="upl" /></label>
-    ${d.photos.length ? '' : '<button class="btn ghost" data-sample>Add sample photos</button>'}
+    ${!d.photos.length && location.search.includes('samples') ? '<button class="btn ghost" data-sample>Add sample photos</button>' : ''}
   </div>
   <div class="progress" hidden><div class="bar"><i></i></div><p></p></div>
   <div class="toolbar">
@@ -609,52 +616,64 @@ async function photosTab(el, d) {
 }
 
 // ---------- Gallery: what the couple, guests and anyone with the link see ----------
-const GSTYLES = [['ivory', 'Ivory', '#f8f6f1', '#24211d'], ['sand', 'Sand', '#ece4d6', '#2e2922'], ['noir', 'Noir', '#121110', '#f1ede6']];
+const GOPTS = [
+  ['gallery_cover', 'Cover', [['inset', 'Inset'], ['full', 'Full screen'], ['split', 'Split']]],
+  ['gallery_font', 'Typography', [['modern', 'Modern'], ['classic', 'Classic']]],
+  ['gallery_style', 'Colour', [['ivory', 'Light'], ['sand', 'Sand'], ['noir', 'Dark']]],
+  ['gallery_size', 'Photo size', [['regular', 'Regular'], ['large', 'Large']]],
+  ['gallery_gap', 'Spacing', [['airy', 'Airy'], ['tight', 'Tight']]],
+];
+const GSWATCH = { ivory: '#fbfaf8', sand: '#f1ece4', noir: '#151514' };
+
 async function galleryTab(el, d) {
   const w = d.wedding;
   const link = `${location.origin}/p/${w.gallery_token}`;
-  let cover = w.cover_photo_id || d.photos[0]?.id || null, style = w.gallery_style || 'ivory', focus = w.gallery_focus ?? 50;
+  let cover = w.cover_photo_id || d.photos[0]?.id || null;
+  const design = Object.fromEntries(GOPTS.map(([k, , opts]) => [k, w[k] || opts[0][0]]));
   el.innerHTML = `
   <div class="gs">
     <form class="gs-form" novalidate>
-      <label class="switch"><input type="checkbox" name="gallery_on" ${w.gallery_on ? 'checked' : ''} /><i></i><span><b>Share this gallery</b><small>Anyone with the link can see all photos. Turn off to hide it again.</small></span></label>
+      <label class="switch"><input type="checkbox" name="gallery_on" ${w.gallery_on ? 'checked' : ''} /><i></i><span><b>Share this gallery</b><small>Anyone with the link can see the photos. Turn off to hide it again.</small></span></label>
       <div class="gs-link ${w.gallery_on ? '' : 'off'}"><input readonly value="${esc(link)}" aria-label="Gallery link" />
         <button type="button" class="btn sm ghost" data-copy>Copy</button>
-        <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your wedding photos from ${session.studio?.name || 'us'} are ready: ${link}`))}">WhatsApp</a></div>
+        <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${link}`))}">WhatsApp</a></div>
       ${field('Gallery name', 'gallery_title', { value: w.gallery_title || '', placeholder: w.couple })}
       ${field('Line under the name', 'gallery_subtitle', { value: w.gallery_subtitle || '', placeholder: fmtRange(w.start_date, w.end_date) || 'December 3rd, 2026' })}
-      <p class="label">Look</p>
-      <div class="gs-styles">${GSTYLES.map(([k, l, bg, ink]) => `<button type="button" data-style="${k}" class="${k === style ? 'on' : ''}" style="--bg:${bg};--ink:${ink}"><i>Aa</i>${l}</button>`).join('')}</div>
-      <p class="label">Banner photo</p>
-      ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as banner"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
-        <label class="field"><span>Banner position (move the photo up or down)</span><input type="range" name="gallery_focus" min="0" max="100" value="${focus}" /></label>`
-        : '<p class="muted small">Upload photos in the Photos tab first, then choose the banner here.</p>'}
+      <p class="label">Cover photo</p>
+      ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as cover"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
+        <label class="field"><span>Move the cover photo up or down</span><input type="range" name="gallery_focus" min="0" max="100" value="${w.gallery_focus ?? 50}" /></label>`
+        : '<p class="muted small">Upload photos in the Photos tab first, then choose the cover here.</p>'}
+      <div class="gs-opts">${GOPTS.map(([k, l, opts]) => `<div class="gs-opt"><p class="label">${l}</p><div class="gs-seg">${opts.map(([v, n]) =>
+        `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
       <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
       <p class="form-error" role="alert"></p>
-      <div class="btns"><button class="btn dark" type="submit">Save gallery</button><a class="btn ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">${w.gallery_on ? 'Open gallery' : 'Preview'}</a></div>
+      <div class="btns"><button class="btn dark" type="submit">Save gallery</button><a class="btn ghost" data-open href="/p/${w.gallery_token}" target="_blank" rel="noopener">${w.gallery_on ? 'Open gallery' : 'Preview'}</a></div>
     </form>
-    <div class="gs-prev-wrap"><p class="label">Preview</p>
-      <div class="gs-prev" aria-hidden="true">
-        <div class="gp-hero">${cover ? `<img src="${photoSrc({ id: cover }, 'thumb')}" alt="" />` : ''}<div class="gp-frame"></div>
-          <div class="gp-text"><b></b><small></small><span>View gallery</span></div></div>
-        <div class="gp-bar"><b></b><span>Favourites · Download · Share · Slideshow</span></div>
-        <div class="gp-grid">${d.photos.slice(0, 8).map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" />`).join('') || '<i></i><i></i><i></i><i></i>'}</div>
-      </div></div>
+    <div class="gs-prev-wrap"><p class="label">Live preview</p>
+      <div class="gs-prev"><iframe title="Gallery preview" tabindex="-1" loading="lazy"></iframe></div>
+      <p class="small muted">How your client will see it on a computer.</p></div>
   </div>`;
-  const f = el.querySelector('form'), prev = el.querySelector('.gs-prev');
-  const sync = () => {
-    const [, , bg, ink] = GSTYLES.find(([k]) => k === style);
-    prev.style.setProperty('--bg', bg); prev.style.setProperty('--ink', ink);
-    const t = f.gallery_title.value.trim() || w.couple;
-    prev.querySelector('.gp-text b').textContent = t; prev.querySelector('.gp-bar b').textContent = t;
-    prev.querySelector('.gp-text small').textContent = f.gallery_subtitle.value.trim() || fmtRange(w.start_date, w.end_date);
-    const im = prev.querySelector('.gp-hero img');
-    if (im) { im.src = photoSrc({ id: cover }, 'thumb'); im.style.objectPosition = `50% ${f.gallery_focus?.value ?? 50}%`; }
-    el.querySelector('.gs-link').classList.toggle('off', !f.gallery_on.checked);
+  const f = el.querySelector('form'), frame = el.querySelector('iframe');
+  let t;
+  const box = el.querySelector('.gs-prev');
+  new ResizeObserver(() => box.style.setProperty('--k', box.clientWidth / 1280)).observe(box);
+  const previewUrl = () => {
+    const q = new URLSearchParams({ embed: '1', d_title: f.gallery_title.value.trim(), d_subtitle: f.gallery_subtitle.value.trim(), d_focus: f.gallery_focus?.value ?? 50 });
+    GOPTS.forEach(([k]) => q.set('d_' + k.replace('gallery_', ''), design[k]));
+    if (cover) q.set('d_cover_id', cover);
+    return `/p/${w.gallery_token}?${q}`;
   };
-  f.addEventListener('input', sync);
-  el.querySelectorAll('[data-style]').forEach((b) => (b.onclick = () => { style = b.dataset.style; el.querySelectorAll('[data-style]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
-  el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
+  const sync = (now) => {
+    el.querySelector('.gs-link').classList.toggle('off', !f.gallery_on.checked);
+    clearTimeout(t); t = setTimeout(() => { frame.src = previewUrl(); }, now ? 0 : 450);
+  };
+  f.addEventListener('input', () => sync());
+  el.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => {
+    design[b.dataset.k] = b.dataset.v;
+    el.querySelectorAll(`[data-k="${b.dataset.k}"]`).forEach((x) => x.classList.toggle('on', x === b));
+    sync(true);
+  }));
+  el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(true); }));
   el.querySelector('[data-copy]').onclick = () => copyText(link);
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -663,15 +682,15 @@ async function galleryTab(el, d) {
     try {
       await api('/weddings/' + w.id, { method: 'PATCH', body: {
         gallery_on: f.gallery_on.checked, gallery_download: f.gallery_download.checked, gallery_title: f.gallery_title.value,
-        gallery_subtitle: f.gallery_subtitle.value, gallery_style: style, gallery_focus: f.gallery_focus ? +f.gallery_focus.value : 50,
+        gallery_subtitle: f.gallery_subtitle.value, gallery_focus: f.gallery_focus ? +f.gallery_focus.value : 50, ...design,
         ...(cover ? { cover_photo_id: cover } : {}),
       } });
-      Object.assign(w, { gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, gallery_style: style, cover_photo_id: cover });
+      Object.assign(w, design, { gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, cover_photo_id: cover });
       toast(f.gallery_on.checked ? 'Gallery saved and shared' : 'Gallery saved');
-      el.querySelector('.btns a').textContent = f.gallery_on.checked ? 'Open gallery' : 'Preview';
+      el.querySelector('[data-open]').textContent = f.gallery_on.checked ? 'Open gallery' : 'Preview';
     } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }
   });
-  sync();
+  sync(true);
 }
 
 async function tasksTab(el, d) {
@@ -679,7 +698,7 @@ async function tasksTab(el, d) {
   const crewById = Object.fromEntries(d.crew.map((c) => [c.id, c]));
   const crewOptions = (sel) => `<option value="">Nobody yet</option>${d.crew.map((c) => `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${esc(c.name)} (${esc(c.role)})</option>`).join('')}`;
   el.innerHTML = `
-  <div class="head-row"><p class="muted">Editing work for this wedding. Assign each task to someone in your team.</p><button class="btn dark sm" data-add>+ Add task</button></div>
+  <div class="head-row"><p class="muted">Editing work for this project. Assign each task to someone in your team.</p><button class="btn dark sm" data-add>+ Add task</button></div>
   ${d.tasks.length ? `<ul class="rows">${d.tasks.map((t) => `
     <li class="row ${t.status === 'done' ? 'done' : ''}">
       <span class="grow"><b>${esc(t.title)}</b><small>${t.crew_id ? esc(crewById[t.crew_id]?.name) : 'Not assigned'}${t.due_date ? ' · due ' + fmtDate(t.due_date) : ''}</small></span>
@@ -690,7 +709,7 @@ async function tasksTab(el, d) {
     </li>`).join('')}</ul>` : '<p class="muted">No tasks yet.</p>'}`;
   el.querySelector('[data-add]').onclick = () => modal({
     title: 'Add task',
-    html: `${field('Task', 'title', { required: true, placeholder: 'Edit wedding day photos' })}
+    html: `${field('Task', 'title', { required: true, placeholder: 'Edit the main day photos' })}
       <label class="field"><span>Assign to</span><select name="crew_id">${crewOptions(d.crew.find((c) => /edit/i.test(c.role))?.id)}</select></label>
       ${field('Due date', 'due_date', { type: 'date' })}`,
     onSubmit: async (f) => { if (!f.title?.trim()) throw new Error('Please describe the task'); await api(`/weddings/${w.id}/tasks`, { method: 'POST', body: f }); toast('Task added'); refresh(); },
@@ -725,18 +744,18 @@ async function storageView(view) {
     <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
     <div class="stats">
       <div><b>${photos.toLocaleString('en-IN')}</b><span>Photos stored</span></div>
-      <div><b>${withPhotos.length}</b><span>Weddings with photos</span></div>
+      <div><b>${withPhotos.length}</b><span>Projects with photos</span></div>
       <div><b>${photos ? fmtBytes(s.used_bytes / photos) : '—'}</b><span>Average per photo</span></div>
       <div><b>${photos ? Math.floor((s.quota_bytes - s.used_bytes) / (s.used_bytes / photos)).toLocaleString('en-IN') : '—'}</b><span>More photos you can add</span></div>
     </div>
-    <h2 class="h2">By wedding</h2>
-    ${withPhotos.length ? `<div class="wtable st-table"><div class="wt-h"><span>Wedding</span><span>Photos</span><span>Space</span><span></span></div>
+    <h2 class="h2">By project</h2>
+    ${withPhotos.length ? `<div class="wtable st-table"><div class="wt-h"><span>Project</span><span>Photos</span><span>Space</span><span></span></div>
       ${withPhotos.map((w) => `<div class="wt-r"><span><b>${esc(w.couple)}</b><small>${fmtRange(w.start_date, w.end_date)} · ${statusLabel[w.status] || w.status}</small></span>
         <span class="wt-num">${w.photos.toLocaleString('en-IN')}</span>
         <span class="wt-prog"><span class="pbar"><i style="width:${(w.bytes * 100) / max}%"></i></span><small>${fmtBytes(w.bytes)}</small></span>
         <a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Manage photos</a></div>`).join('')}</div>`
-      : '<p class="muted">No photos yet. Space is used when you upload photos to a wedding.</p>'}
-    <p class="small muted">Each photo is kept as a full-size copy plus a small preview. To free up space, open a wedding and delete photos you no longer need.</p>
+      : '<p class="muted">No photos yet. Space is used when you upload photos to a project.</p>'}
+    <p class="small muted">Each photo is kept as a full-size copy plus a small preview. To free up space, open a project and delete photos you no longer need.</p>
   </div>`;
   view.querySelector('[data-upload]').onclick = async () => uploadPhotos((await api('/overview')).weddings);
 }
@@ -766,7 +785,7 @@ async function teamView(view) {
   const work = (c) => ({ tasks: o.tasks.filter((x) => x.crew_id === c.id && x.status !== 'done').length });
   const roles = [...new Set(o.crew.map((c) => c.role))];
   view.innerHTML = `<div class="pad">
-    <div class="head-row"><div><h1 class="display">Team</h1><p class="muted small">Your photographers, editors and assistants. Give them editing tasks from any wedding.</p></div><button class="btn dark" data-add>+ Add member</button></div>
+    <div class="head-row"><div><h1 class="display">Team</h1><p class="muted small">Your photographers, editors and assistants. Give them editing tasks from any project.</p></div><button class="btn dark" data-add>+ Add member</button></div>
     <div class="stats">
       <div><b>${o.crew.length}</b><span>Members</span></div>
       <div><b>${o.crew.filter((c) => c.active).length}</b><span>Active</span></div>
@@ -814,7 +833,7 @@ async function teamView(view) {
 }
 
 // ---------- Settings ----------
-const DEFAULT_INVITE = 'Hi {client}! Your wedding page with {studio} is ready. Create your login here: {link}';
+const DEFAULT_INVITE = 'Hi {client}! Your photos from {studio} are ready: {link}';
 function inviteText(w, link) {
   const tpl = session.studio?.invite_message || DEFAULT_INVITE;
   const txt = tpl.replaceAll('{client}', w.client_name || '').replaceAll('{studio}', session.studio?.name || 'us').replaceAll('{couple}', w.couple).replaceAll('{link}', link);
@@ -836,7 +855,7 @@ async function settingsView(view) {
       <label class="field"><span>Address</span><textarea name="address" rows="2">${esc(s.address || '')}</textarea></label>
       <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Save</button></form>
     <form class="card" data-f="guests" id="set-guests" novalidate><h3>Guest photo search</h3>
-      ${sw('guest_search', 'Guests can find their photos with a selfie', 'Turn off to pause the guest page for all weddings.', s.guest_search)}
+      ${sw('guest_search', 'Guests can find their photos with a selfie', 'Turn off to pause the guest page for all projects.', s.guest_search)}
       ${sw('guest_download', 'Guests can download their photos', 'When off, guests can still see their photos but not save them.', s.guest_download)}
       <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Save</button></form>
     <form class="card" data-f="msg" id="set-msg" novalidate><h3>WhatsApp invite message</h3><p class="small muted">Sent when you press "Send on WhatsApp" for a couple. You can use {client}, {couple}, {studio} and {link}.</p>
@@ -852,7 +871,7 @@ async function settingsView(view) {
       <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Change password</button></form>
     <section class="card" id="set-storage"><h3>Storage</h3>
       ${store ? `<p>${fmtBytes(store.used_bytes)} used of ${fmtBytes(store.quota_bytes)}</p><div class="meter"><i style="width:${Math.max(0.5, (store.used_bytes * 100) / store.quota_bytes)}%"></i></div>` : ''}
-      <p class="btns"><a class="btn ghost" href="/studio/storage" data-link>See storage by wedding</a></p></section>
+      <p class="btns"><a class="btn ghost" href="/studio/storage" data-link>See storage by project</a></p></section>
     <section class="card"><h3>Log out</h3><p class="small muted">Logged in as ${esc(u.email)}.</p><button class="btn ghost" data-out>Log out</button></section>
   </div>`;
 

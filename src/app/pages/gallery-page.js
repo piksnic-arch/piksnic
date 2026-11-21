@@ -1,5 +1,6 @@
-// Shareable wedding gallery (/p/<token>): full-screen banner, sticky bar with sections,
-// favourites, download, share and slideshow, photos in a masonry layout.
+// Shareable client gallery (/p/<token>), in the quiet Pixieset manner: a cover (inset, full or split),
+// a slim bar with sections and icon actions, and a plain masonry grid with generous spacing.
+// Works for any shoot: weddings, portraits, events, families, brands.
 import { api, esc, fmtRange, toast, copyText } from '../ui.js';
 import { downloadAll } from '../gallery.js';
 
@@ -14,11 +15,6 @@ const ICON = {
   next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
 };
 
-const monogram = (couple) => {
-  const n = String(couple || '').split(/\s*(?:&|and|\+)\s*/i).map((x) => x.trim()[0]).filter(Boolean).slice(0, 2);
-  return `<span class="gal-ini">${n.length > 1 ? `${esc(n[0])}<i>&amp;</i>${esc(n[1])}` : esc(n[0] || '')}</span>`;
-};
-
 let cleanup = null;
 
 export async function galleryPage(app, token) {
@@ -31,7 +27,13 @@ export async function galleryPage(app, token) {
     app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1><p>Please check the link with your photographer.</p></main>`;
     return;
   }
-  document.body.className = `gal gal-${g.style || 'ivory'}`;
+  // Design preview from the photographer's Gallery tab: ?d_cover=split&d_font=classic… (changes only this view)
+  const q = new URLSearchParams(location.search);
+  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'title', 'subtitle']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
+  if (q.has('d_focus')) g.focus = +q.get('d_focus');
+  if (q.has('d_cover_id') && g.photos.some((p) => p.id === +q.get('d_cover_id'))) g.cover_id = +q.get('d_cover_id');
+  if (q.has('embed')) g.preview = false;
+  document.body.className = `gal gal-${g.style || 'ivory'} gal-f-${g.font || 'modern'} gal-c-${g.cover || 'inset'} gal-s-${g.size || 'regular'} gal-g-${g.gap || 'airy'}`;
   document.title = `${g.title} · ${g.studio}`;
   const src = (p, kind) => `/api/photos/${p.id}/${kind}?gk=${token}`;
   const dl = (p) => `/api/photos/${p.id}/full?gk=${token}&download=1`;
@@ -50,11 +52,9 @@ export async function galleryPage(app, token) {
   app.innerHTML = `
   ${g.preview ? `<div class="gal-preview">Preview · only you can see this until you share the gallery</div>` : ''}
   <header class="gal-hero">
-    ${cover ? `<img class="gal-hero-img" src="${src(cover, 'full')}" alt="" style="object-position:50% ${g.focus}%" />` : ''}
-    <div class="gal-hero-shade"></div>
-    <div class="gal-frame"></div>
-    <p class="gal-mono" aria-hidden="true">${monogram(g.couple)}<small>${esc(g.couple)}</small></p>
+    <div class="gal-cover">${cover ? `<img class="gal-hero-img" src="${src(cover, 'full')}" alt="" style="object-position:50% ${g.focus}%" />` : ''}</div>
     <div class="gal-hero-text">
+      <p class="gal-studio">${esc(g.studio)}</p>
       <h1>${esc(g.title)}</h1>
       ${sub ? `<p class="gal-date">${esc(sub)}</p>` : ''}
       <button class="gal-view" data-view>View gallery</button>
@@ -62,12 +62,12 @@ export async function galleryPage(app, token) {
   </header>
   <nav class="gal-bar" aria-label="Gallery">
     <div class="gal-name"><b>${esc(g.title)}</b><small>${esc(g.studio)}</small></div>
-    <div class="gal-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-sec="${k}" class="${k === section ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+    <div class="gal-tabs ${tabs.length < 2 ? 'solo' : ''}" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-sec="${k}" class="${k === section ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
     <div class="gal-acts">
-      <button data-act="fav" aria-label="Favourites">${ICON.heart}<span>Favourites</span><em class="gal-count">${favs.size || ''}</em></button>
-      ${g.download ? `<button data-act="download" aria-label="Download">${ICON.down}<span>Download</span></button>` : ''}
-      <button data-act="share" aria-label="Share">${ICON.share}<span>Share</span></button>
-      <button data-act="slideshow" aria-label="Slideshow">${ICON.play}<span>Slideshow</span></button>
+      <button data-act="fav" aria-label="Favourites" data-tip="Favourites">${ICON.heart}<em class="gal-count">${favs.size || ''}</em></button>
+      ${g.download ? `<button data-act="download" aria-label="Download" data-tip="Download">${ICON.down}</button>` : ''}
+      <button data-act="share" aria-label="Share" data-tip="Share">${ICON.share}</button>
+      <button data-act="slideshow" aria-label="Slideshow" data-tip="Slideshow">${ICON.play}</button>
       ${g.client ? `<button class="gal-send" data-send ${sent ? 'disabled' : ''}>${esc(sendLabel())}</button>` : ''}
     </div>
   </nav>
@@ -76,8 +76,8 @@ export async function galleryPage(app, token) {
     <div class="gal-grid"></div>
   </main>
   <footer class="gal-foot">
-    <p class="gal-mono small" aria-hidden="true">${monogram(g.couple)}</p>
-    <p>Photographs by <b>${esc(g.studio)}</b></p>
+    <p class="gal-foot-name">${esc(g.studio)}</p>
+    ${g.studio_website ? `<a class="gal-foot-web" href="${esc(/^https?:/.test(g.studio_website) ? g.studio_website : 'https://' + g.studio_website)}" target="_blank" rel="noopener">${esc(g.studio_website.replace(/^https?:\/\//, ''))}</a>` : ''}
     <button class="gal-top" data-top>Back to top</button>
   </footer>`;
 
@@ -86,7 +86,8 @@ export async function galleryPage(app, token) {
 
   // Masonry: put each photo in the shortest column so the order still reads left to right.
   let cols = 0, list = [];
-  const colCount = () => (innerWidth < 560 ? 2 : innerWidth < 980 ? 3 : 4);
+  const large = g.size === 'large';
+  const colCount = () => (large ? (innerWidth < 640 ? 1 : 2) : innerWidth < 640 ? 2 : innerWidth < 1100 ? 2 : 3);
   const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -40px 0px' });
   const draw = () => {
     list = shown();
@@ -101,7 +102,7 @@ export async function galleryPage(app, token) {
     list.forEach((p, i) => {
       const k = heights.indexOf(Math.min(...heights));
       buckets[k].push([p, i]);
-      heights[k] += (p.height || 3) / (p.width || 2) + 0.03;
+      heights[k] += (p.height || 3) / (p.width || 2);
     });
     grid.style.setProperty('--cols', cols);
     grid.innerHTML = buckets.map((b) => `<div class="gal-col">${b.map(([p, i]) => `

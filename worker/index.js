@@ -376,14 +376,14 @@ async function createWedding(req, env, user) {
   requirePhotographer(user);
   const b = await body(req);
   const couple = str(b.couple, 80);
-  need(couple, 400, "Please enter the couple's names");
+  need(couple, 400, 'Please enter a name');
   let code = randomCode();
   for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM weddings WHERE guest_code = ?').bind(code).first()); i++) code = randomCode();
   const w = await env.DB.prepare(
-    `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, client_phone, client_email, package_amount, invite_token, guest_code, gallery_token)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+    `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, client_phone, client_email, package_amount, invite_token, guest_code, gallery_token, kind)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
   ).bind(user.studio_id, couple, str(b.city, 60), str(b.venue, 120), str(b.start_date, 10), str(b.end_date, 10),
-    str(b.client_name, 80), str(b.client_phone, 20), str(b.client_email, 120).toLowerCase(), int(b.package_amount), randomHex(16), code, randomHex(12)).first();
+    str(b.client_name, 80), str(b.client_phone, 20), str(b.client_email, 120).toLowerCase(), int(b.package_amount), randomHex(16), code, randomHex(12), str(b.kind, 40) || 'Wedding').first();
   const fns = Array.isArray(b.functions) ? b.functions.map((f) => str(f, 40)).filter(Boolean).slice(0, 12) : [];
   if (fns.length) {
     await env.DB.batch(fns.map((f) => env.DB.prepare('INSERT INTO events (wedding_id, name, date, venue) VALUES (?, ?, ?, ?)').bind(w.id, f, str(b.start_date, 10), str(b.venue, 120))));
@@ -427,6 +427,10 @@ async function updateWedding(req, env, user, id) {
   if ('gallery_title' in b) { sets.push('gallery_title = ?'); vals.push(str(b.gallery_title, 80)); }
   if ('gallery_subtitle' in b) { sets.push('gallery_subtitle = ?'); vals.push(str(b.gallery_subtitle, 80)); }
   if ('gallery_style' in b) { sets.push('gallery_style = ?'); vals.push(['ivory', 'sand', 'noir'].includes(b.gallery_style) ? b.gallery_style : 'ivory'); }
+  const pick = (k, opts) => { if (k in b) { sets.push(k + ' = ?'); vals.push(opts.includes(b[k]) ? b[k] : opts[0]); } };
+  pick('gallery_cover', ['inset', 'full', 'split']); pick('gallery_font', ['modern', 'classic']);
+  pick('gallery_size', ['regular', 'large']); pick('gallery_gap', ['airy', 'tight']);
+  if ('kind' in b) { sets.push('kind = ?'); vals.push(str(b.kind, 40) || 'Wedding'); }
   if ('gallery_focus' in b) { sets.push('gallery_focus = ?'); vals.push(Math.max(0, Math.min(100, int(b.gallery_focus)))); }
   for (const k of ['gallery_on', 'gallery_download']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
   if (sets.length) await env.DB.prepare(`UPDATE weddings SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
@@ -665,7 +669,7 @@ async function galleryView(env, user, token, key) {
   const used = new Set(photos.map((p) => p.event_id));
   return json({
     title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
-    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, download: !!w.gallery_download,
+    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, kind: w.kind, download: !!w.gallery_download,
     cover_id: w.cover_photo_id || photos[0]?.id || null, shared: !!w.gallery_on, preview: !w.gallery_on && !couple,
     sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,
     client: couple, picks, picks_sent: couple ? !!w.picks_submitted_at : false,
