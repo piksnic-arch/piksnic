@@ -7,6 +7,7 @@ Wedding photography SaaS: photographer dashboard, couple page, guest selfie sear
 - `migrations/` — D1 (SQLite) database. Never edit a published migration; add the next file.
 - `prototype.html` + `src/main.js` + `src/style.css` — the earlier static design prototype, kept at `/prototype.html`.
 - Face recognition runs in the browser (`@vladmandic/face-api`, models in `public/models`); the server only compares 128-number face codes (threshold in `worker/index.js`).
+- Studio menu: Dashboard, Calendar (shoots + `calendar_items`: booking/event/reminder, colour-coded), Weddings (tabs: weddings, all photos, client picks, editing board), Storage (`/api/storage`), Team (`/api/crew` add/edit/role/active), Settings (studio profile, UPI, guest search/download switches, WhatsApp invite text, account, password). Payments live inside each wedding.
 - Photos are stored as blobs in D1 (fine for testing; move to R2/object storage before real customers).
 
 - Install: `npm install`
