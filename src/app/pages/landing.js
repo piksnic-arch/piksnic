@@ -38,7 +38,7 @@ export function landing(app, session) {
     <div class="lx-head">
       <p class="lx-eye"><i></i>The photo platform for everyone</p>
       <h1>Store, share and deliver<br>every photo, beautifully.</h1>
-      <p class="lx-lead">Cloud photo storage, stunning client galleries, AI face recognition and event management.
+      <p class="lx-lead">Cloud photo storage, stunning client galleries, face recognition and event management.
         Everything you need, in one calm place.</p>
       <div class="lx-btns">
         <a class="lx-btn light" href="/signup" data-link>Start for free</a>
@@ -47,11 +47,11 @@ export function landing(app, session) {
     </div>
     <div class="lx-map">
       <svg class="lx-lines" viewBox="0 0 760 300" aria-hidden="true">
-        <path d="M240 20H256Q270 20 270 34V266Q270 280 256 280H240"/><path d="M222 85H270M214 150H292M222 215H270"/>
+        <path d="M240 30H256Q270 30 270 44V256Q270 270 256 270H240"/><path d="M222 110H270M222 190H270M270 150H292"/>
         <path d="M520 20H504Q490 20 490 34V266Q490 280 504 280H520"/><path d="M538 85H490M546 150H468M538 215H490"/>
       </svg>
       <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
-      ${chip('cloud', 'Cloud photo storage', 240, 20, 'l')}${chip('ai', 'AI face recognition', 222, 85, 'l')}${chip('chip', 'AI powered', 214, 150, 'l')}${chip('face', 'Guest selfie search', 222, 215, 'l')}${chip('qr', 'QR sharing', 240, 280, 'l')}
+      ${chip('cloud', 'Cloud photo storage', 240, 30, 'l')}${chip('face', 'Face recognition', 222, 110, 'l')}${chip('chip', 'AI powered', 222, 190, 'l')}${chip('qr', 'QR sharing', 240, 270, 'l')}
       ${chip('gallery', 'Client galleries', 520, 20, 'r')}${chip('share', 'Photo sharing', 538, 85, 'r')}${chip('bell', 'Automated reminders', 546, 150, 'r')}${chip('heart', 'Favourites & picks', 538, 215, 'r')}${chip('cal', 'Event management', 520, 280, 'r')}
     </div>
     <a class="lx-scroll" href="#features" aria-label="See features"><span></span></a>
@@ -64,7 +64,7 @@ export function landing(app, session) {
       shares and finds every photo for you, your clients and their guests.</p>
     <div class="lx-grid">
       ${cell('cloud', 'Cloud photo storage', 'Every shoot safely stored online in full quality. Upload from anywhere, find any photo in seconds.')}
-      ${cell('ai', 'AI face recognition', '<span class="pk-name">piksnic</span> recognises faces in every photo automatically, so guests find themselves with one selfie.')}
+      ${cell('face', 'Face recognition', '<span class="pk-name">piksnic</span> recognises faces in every photo automatically, so everyone quickly finds the photos they are in.')}
       ${cell('gallery', 'Beautiful galleries', 'Elegant client galleries with your studio name. Choose the cover, fonts, colours and layout.')}
       ${cell('share', 'Photo sharing', 'Share by private link, WhatsApp or a QR code at the venue. Clients and guests download in one tap.')}
       ${cell('cal', 'Event management', 'Every project with its dates, client, tasks, editing progress and calendar, in one view.')}
@@ -78,7 +78,7 @@ export function landing(app, session) {
       <h2>Simple pricing in rupees.</h2>
       <div class="lx-grid three">
         ${plan('Starter', '₹0', '', '2 projects, 2,000 photos. Free forever.')}
-        ${plan('Studio', '₹4,990', '/year', 'Unlimited projects, 1,00,000 photos, AI guest selfie search.', true)}
+        ${plan('Studio', '₹4,990', '/year', 'Unlimited projects, 1,00,000 photos, face recognition.', true)}
         ${plan('Pro', '₹12,990', '/year', '5,00,000 photos, team logins, your own branding.')}
       </div>
       <a class="lx-btn light" href="/signup" data-link>Get started free</a>
