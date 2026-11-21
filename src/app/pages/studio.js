@@ -16,23 +16,68 @@ const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
 
 let app, parts;
 
-export async function studioPage(root, p) {
-  app = root; parts = p;
-  const section = parts[0] || '';
-  document.body.className = 'glass';
+// Line icons for the side menu (24px, white strokes).
+const ICONS = {
+  '': '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.3" fill="currentColor" stroke="none"/>',
+  weddings: '<circle cx="9" cy="14" r="5.5"/><circle cx="15" cy="14" r="5.5"/><path d="M10.5 4.5L12 3l1.5 1.5L12 6z"/>',
+  payments: '<path d="M7 4.5h10M7 9h10M7 4.5c5.5 0 6.5 9-.5 9L14 20"/>',
+  team: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.6-3.4 2.8-5.2 5.5-5.2s4.9 1.8 5.5 5.2"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16.5 14.4c2.2.1 3.6 1.6 4 4.6"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8l1.6 2.4 2.8-.7.7 2.8 2.4 1.6-1.3 2.6 1.3 2.6-2.4 1.6-.7 2.8-2.8-.7L12 21.2l-1.6-2.4-2.8.7-.7-2.8-2.4-1.6L5.8 12 4.5 9.4l2.4-1.6.7-2.8 2.8.7z"/>',
+};
+const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
+
+// The side menu stays on screen between pages, so the curved line can glide to the new page.
+function sideShell(section) {
   app.innerHTML = `
   <div class="dash">
     <aside class="side">
       <a class="wordmark" href="/studio" data-link><b>${esc(session.studio?.name || 'Your')}</b></a>
-      <nav>${NAV.map(([k, l], n) => `<a href="/studio${k ? '/' + k : ''}" data-link class="${section === k ? 'on' : ''}"><time>0${n + 1}</time>${l}</a>`).join('')}</nav>
-      <button class="btn dark full" data-act="new-wedding">+ New wedding</button>
+      <div class="rail-wrap">
+        <nav class="rail-nav">${NAV.map(([k, l]) => `<a href="/studio${k ? '/' + k : ''}" data-link data-k="${k}" class="${section === k ? 'on' : ''}"><span class="rl">${l}</span><span class="ri">${icon(k)}</span></a>`).join('')}</nav>
+        <svg class="rail-line" aria-hidden="true"><path class="rail-glow"/><path class="rail-path"/></svg>
+        <span class="rail-node" aria-hidden="true"><i></i><b></b></span>
+      </div>
       <div class="side-me"><span class="av">${esc(initials(session.user.name))}</span><div><b>${esc(session.user.name)}</b><button class="link" data-act="logout">Log out</button></div></div>
     </aside>
-    <main class="dash-main" id="view"><p class="muted pad">Loading…</p></main>
+    <main class="dash-main" id="view"></main>
   </div>`;
-  app.querySelector('[data-act=new-wedding]').onclick = newWedding;
   app.querySelector('[data-act=logout]').onclick = logout;
+  const wrap = app.querySelector('.rail-wrap');
+  const nav = wrap.querySelector('.rail-nav');
+  // Hovering pulls the line towards that item; leaving lets it settle back on the open page.
+  nav.querySelectorAll('a').forEach((a) => a.addEventListener('mouseenter', () => moveRail(a, true)));
+  nav.addEventListener('mouseleave', () => moveRail(nav.querySelector('a.on'), false));
+  new ResizeObserver(() => moveRail(nav.querySelector('a.on'), false, true)).observe(wrap);
+}
+
+function moveRail(a, hover = false, instant = false) {
+  const wrap = app.querySelector('.rail-wrap');
+  if (!wrap || !a) return;
+  const svg = wrap.querySelector('.rail-line'), node = wrap.querySelector('.rail-node');
+  const W = svg.clientWidth, H = wrap.clientHeight;
+  const wr = wrap.getBoundingClientRect(), rr = a.querySelector('.ri').getBoundingClientRect();
+  const y = rr.top - wr.top + rr.height / 2;
+  const rest = W - 6, bump = 12, reach = 78;
+  const d = `M ${rest} -20 L ${rest} ${y - reach * 1.6} C ${rest} ${y - reach * 0.7}, ${bump} ${y - reach * 0.55}, ${bump} ${y} C ${bump} ${y + reach * 0.55}, ${rest} ${y + reach * 0.7}, ${rest} ${y + reach * 1.6} L ${rest} ${H + 20}`;
+  wrap.classList.toggle('instant', instant);
+  svg.querySelectorAll('path').forEach((p) => (p.style.d = `path('${d}')`));
+  node.style.transform = `translate(${wrap.clientWidth - W + bump}px, ${y}px)`;
+  node.querySelector('b').textContent = `Step 0${NAV.findIndex(([k]) => k === a.dataset.k) + 1}`;
+  wrap.classList.toggle('hovering', hover);
+  if (instant) requestAnimationFrame(() => wrap.classList.remove('instant'));
+}
+
+export async function studioPage(root, p) {
+  app = root; parts = p;
+  const section = parts[0] || '';
+  document.body.className = 'glass';
+  if (!app.querySelector('.dash .rail-nav')) sideShell(section);
+  app.querySelectorAll('.rail-nav a').forEach((a) => a.classList.toggle('on', a.dataset.k === section));
+  moveRail(app.querySelector('.rail-nav a.on'), false, !app.querySelector('.rail-path').style.d);
   const view = app.querySelector('#view');
+  const key = parts.join('/');
+  if (view.dataset.key !== key) { view.dataset.key = key; view.innerHTML = '<p class="muted pad">Loading…</p>'; }
   try {
     if (section === '') await todayView(view);
     else if (section === 'calendar') await calendarView(view);
@@ -50,7 +95,18 @@ export async function studioPage(root, p) {
 const refresh = () => studioPage(app, parts);
 
 // ---------- new / edit wedding ----------
-function newWedding() {
+// "Upload photos": pick which wedding, then open its Photos tab (a new wedding first if there is none).
+function uploadPhotos(weddings) {
+  if (!weddings.length) { toast('Add the wedding first, then its photos'); return newWedding('photos'); }
+  if (weddings.length === 1) return go(`/studio/weddings/${weddings[0].id}/photos`);
+  modal({
+    title: 'Upload photos to…', submitLabel: 'Continue',
+    html: `<label class="field"><span>Wedding</span><select name="wid">${weddings.map((w) => `<option value="${w.id}">${esc(w.couple)} · ${fmtRange(w.start_date, w.end_date)}</option>`).join('')}</select></label>`,
+    onSubmit: (d) => go(`/studio/weddings/${d.wid}/photos`),
+  });
+}
+
+function newWedding(after = 'functions') {
   modal({
     title: 'New wedding', submitLabel: 'Create wedding', wide: true,
     html: `<div class="grid2">
@@ -74,7 +130,7 @@ function newWedding() {
       if (!d.end_date) d.end_date = d.start_date;
       const r = await api('/weddings', { method: 'POST', body: d });
       toast('Wedding created');
-      go(`/studio/weddings/${r.id}/functions`);
+      go(`/studio/weddings/${r.id}/${after}`);
     },
   });
 }
@@ -120,17 +176,16 @@ async function todayView(view) {
 
   if (!o.weddings.length) {
     view.innerHTML = `<div class="pad empty-hero">
-      <h1 class="display">${hello}, ${esc(name)}.</h1>
-      <p class="lead">Let's add your first wedding. It takes a minute: the couple, the dates and the functions you're shooting.</p>
-      <button class="btn dark lg" data-new>+ Add your first wedding</button>
-      <ol class="steps"><li>Add a wedding and its functions</li><li>Invite the couple to their own page</li><li>Upload photos: guests find theirs with a selfie</li></ol>
+      <div class="btns"><button class="btn dark lg" data-new>+ Add wedding</button><button class="btn ghost lg" data-upload>Upload photos</button></div>
     </div>`;
-    view.querySelector('[data-new]').onclick = newWedding;
+    view.querySelector('[data-new]').onclick = () => newWedding();
+    view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
     return;
   }
 
   view.innerHTML = `<div class="pad">
-    <h1 class="display">${hello}, <em>${esc(name)}.</em></h1>
+    <div class="head-row"><h1 class="display">${hello}, <em>${esc(name)}.</em></h1>
+      <div class="btns"><button class="btn dark" data-new>+ Add wedding</button><button class="btn ghost" data-upload>Upload photos</button></div></div>
     <p class="lead muted">${upcoming.length ? `${upcoming.length} shoot${upcoming.length > 1 ? 's' : ''} in the next two weeks.` : 'No shoots in the next two weeks.'}</p>
 
     <div class="stats">
@@ -176,6 +231,8 @@ async function todayView(view) {
     </div>
   </div>`;
 
+  view.querySelector('[data-new]').onclick = () => newWedding();
+  view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
   view.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', async () => {
     await api('/tasks/' + c.dataset.done, { method: 'PATCH', body: { status: 'done' } }); toast('Task done'); refresh();
   }));
@@ -226,7 +283,7 @@ async function weddingsView(view) {
     <div class="toolbar"><input type="search" placeholder="Search couple, city or client" class="search" aria-label="Search weddings" />
       <div class="chips">${['all', 'booked', 'shot', 'editing', 'delivered'].map((s) => `<button class="chip-btn ${s === 'all' ? 'on' : ''}" data-st="${s}">${s === 'all' ? 'All' : statusLabel[s]}</button>`).join('')}</div></div>
     <div id="wlist"></div></div>`;
-  view.querySelector('[data-new]').onclick = newWedding;
+  view.querySelector('[data-new]').onclick = () => newWedding();
   const list = view.querySelector('#wlist');
   const draw = () => {
     const rows = o.weddings.filter((w) => (st === 'all' || w.status === st) && `${w.couple} ${w.city} ${w.client_name}`.toLowerCase().includes(q));
