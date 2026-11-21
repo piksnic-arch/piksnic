@@ -1,171 +1,82 @@
-// Public pages: the opening page (one shoot day shown as a glass card over a blurred photo),
-// and "Find your wedding photos" for guests.
-import { api, esc, toast, modal } from '../ui.js';
+// Public pages: the landing page with "Get started", and "Find your wedding photos" for guests.
+import { api, toast } from '../ui.js';
 import { go, loadSession } from '../main.js';
-
-// One sample wedding day. Each shoot is a card; its notes explain what the app does.
-const SHOOTS = [
-  {
-    time: '10:00', label: 'Haldi · Ananya & Rohan', photo: 'haldi-joy', when: 'Haldi • 10:00 • Starts in 60 minutes',
-    title: 'Leela Palace lawns, Udaipur', facts: ['2 hours long', '3 crew on shoot'],
-    agenda: [
-      ['Crew reminder', 'Arjun, Neha and Rahul got the time, venue and shot list on WhatsApp last evening.'],
-      ['Shot list', 'Turmeric ritual, family candids and close-ups of the bride.'],
-      ['Same-day upload', 'Photos go up tonight. Every face is found automatically.'],
-      ['Guest selfie search', 'Guests scan the QR card, take a selfie and get only their own photos.'],
-    ],
-  },
-  {
-    time: '16:00', label: 'Mehndi · Ananya & Rohan', photo: 'mehndi-hand', when: 'Mehndi • 16:00 • Starts in 7 hours',
-    title: 'Courtyard, Leela Palace', facts: ['3 hours long', '2 crew on shoot'],
-    agenda: [
-      ['Details first', 'Hands, henna patterns and the decor before guests arrive.'],
-      ["The couple's page", 'Ananya has her own login: the schedule, every photo, every payment.'],
-      ['Favourites', 'She hearts the photos she loves and sends her album picks in one tap.'],
-      ['Editor task', 'Pooja gets the picks as a task with a due date. Nothing is lost on WhatsApp.'],
-    ],
-  },
-  {
-    time: '20:00', label: 'Sangeet · Ananya & Rohan', photo: 'couple', when: 'Sangeet • 20:00 • Starts in 11 hours',
-    title: 'Durbar Hall, Leela Palace', facts: ['4 hours long', '4 crew on shoot'],
-    agenda: [
-      ['Payments', '₹1,00,000 advance received. ₹1,50,000 due before the wedding.'],
-      ['Pay by UPI', 'The couple pays from their page with GPay, PhonePe or Paytm.'],
-      ['Gentle reminders', 'One tap sends a polite WhatsApp reminder with your UPI ID.'],
-      ['Always in view', 'What is due, overdue and received, across every wedding.'],
-    ],
-  },
-  {
-    time: '19:00', label: 'Wedding · tomorrow', photo: 'pheras', when: 'Wedding • 19:00 • Tomorrow',
-    title: 'Lakeside mandap, Udaipur', facts: ['5 hours long', '4 crew on shoot'],
-    agenda: [
-      ['Pheras', 'Two angles on the mandap, one roaming for family reactions.'],
-      ['Album', 'Picks become editing tasks; you track each one to done.'],
-      ['Delivery', 'The couple downloads everything from their page, guests from theirs.'],
-      ['Next booking', 'Add the next couple in a minute: dates, functions, crew.'],
-    ],
-  },
-];
-const DAY_START = 8, DAY_END = 22;
-const pos = (t) => { const [h, m] = t.split(':').map(Number); return ((h + m / 60 - DAY_START) / (DAY_END - DAY_START)) * 100; };
-
-function timeline(active) {
-  const segs = [[0, 6], [9, 17], [20, 28], [31, 40], [44, 86], [90, 100]];
-  const ticks = [];
-  for (let h = DAY_START; h <= DAY_END; h += 0.5) ticks.push(`<b class="${h % 2 === 0 ? 'big' : ''}" style="left:${((h - DAY_START) / (DAY_END - DAY_START)) * 100}%"></b>`);
-  const labels = ['08:00', ...SHOOTS.map((s) => s.time).filter((t, i, a) => a.indexOf(t) === i), '22:00'];
-  return `<div class="op-tl" aria-hidden="true">
-    <div class="segs">${segs.map(([a, b]) => `<i style="left:${a}%;width:${b - a}%"></i>`).join('')}<span class="pill" style="left:${pos(active.time)}%"></span></div>
-    <div class="ticks">${ticks.join('')}</div>
-    ${labels.map((t) => `<span class="lbl ${t === active.time ? 'on' : ''} ${t === '22:00' ? 'end' : ''}" style="left:${pos(t)}%">${t}</span>`).join('')}
-  </div>`;
-}
-
-const cardInner = (s) => `
-  <div class="who"><i style="background-image:url(/photos/${s.photo}.jpg)"></i>${esc(s.label.split(' · ')[1] || 'Ananya & Rohan')}</div>
-  <div class="meta">${esc(s.when)}</div>`;
 
 export function landing(app, session) {
   const u = session.user;
   const dash = u ? (u.role === 'photographer' ? '/studio' : '/couple') : null;
-  let i = 0;
-  document.body.className = 'op-body';
-
   app.innerHTML = `
-  <main class="op">
-    ${SHOOTS.map((s, n) => `<div class="op-bg ${n === 0 ? 'on' : ''}" data-bg="${n}" style="background-image:url(/photos/${s.photo}.jpg)"></div>`).join('')}
-    <div class="op-shade"></div><div class="op-grain"></div>
-    <a class="op-mark" href="/" data-link><b>Your</b>Studio</a>
-    ${dash ? `<a class="op-login" href="${dash}" data-link>Dashboard</a>` : '<a class="op-login" href="/login" data-link>Log in</a>'}
-
-    <nav class="op-list" aria-label="Shoots today">
-      ${SHOOTS.map((s, n) => `<button data-i="${n}" class="${n === 0 ? 'on' : ''}"><time>${s.time}</time>${esc(s.label.split(' · ')[0])}${n === 3 ? ' · tomorrow' : ''}</button>`).join('')}
+  <header class="site-top">
+    <a class="wordmark" href="/" data-link><b>Your</b>Studio</a>
+    <nav class="site-links">
+      <a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find my photos</a>
     </nav>
-
-    <div class="op-stack">
-      <div class="op-card peek up" data-step="-1" aria-label="Previous shoot"></div>
-      <article class="op-card main" aria-live="polite"></article>
-      <div class="op-card peek down" data-step="1" aria-label="Next shoot"></div>
+    <div class="site-actions">
+      ${dash ? `<a class="btn dark" href="${dash}" data-link>Open dashboard</a>` : `<a class="btn ghost" href="/login" data-link>Log in</a><a class="btn dark" href="/signup" data-link>Get started</a>`}
     </div>
+  </header>
 
-    <div class="op-ask">
-      ${dash
-        ? `<p>Welcome back, ${esc(u.name.split(' ')[0])}. Your weddings are <b>waiting in your dashboard</b>.</p>`
-        : `<p>This is <b>one shoot day</b> in YourStudio. Crew, photos, picks and payments. Want to <b>run your next wedding</b> this way?</p>`}
-      <div class="op-btns">
-        ${dash ? `<a href="${dash}" data-link>Open dashboard</a>` : '<a href="/signup" data-link>Get started</a><button data-demo>Demo</button>'}
-        <button data-next>Next</button>
-        <button data-other aria-expanded="false">Other</button>
-        <div class="op-menu" hidden>
-          ${dash ? '<button data-logout>Log out</button>' : '<a href="/login" data-link>Log in</a>'}
-          <a href="/find" data-link>Find my photos</a>
-          <button data-pricing>Pricing</button>
-          <a href="/prototype.html">Design prototype</a>
+  <main class="landing">
+    <section class="hero">
+      <div class="hero-text">
+        <p class="eyebrow">For Indian wedding photographers</p>
+        <h1 class="display">Every wedding, shoot, edit and payment in one calm place.</h1>
+        <p class="lead">Plan every function and your crew, share photos with the couple, let them pick favourites,
+          and let every guest find their own photos with one selfie.</p>
+        <div class="hero-cta">
+          <a class="btn dark lg" href="/signup" data-link>Get started free</a>
+          <button class="btn ghost lg" data-demo>Try the demo</button>
         </div>
+        <p class="small muted">No card needed. Takes one minute.</p>
       </div>
-    </div>
-  </main>`;
-
-  const main = app.querySelector('.op-card.main');
-  const up = app.querySelector('.op-card.up'), down = app.querySelector('.op-card.down');
-  const draw = () => {
-    const s = SHOOTS[i];
-    main.innerHTML = `<div class="op-anim" style="display:flex;flex-direction:column;flex:1;min-height:0">
-      ${cardInner(s)}
-      <div class="op-body-text">
-        <p class="facts">${esc(s.title)}${s.facts.map((f) => `<span>${esc(f)}</span>`).join('')}</p>
-        <dl class="agenda">${s.agenda.map(([h, t]) => `<dt>${esc(h)}</dt><dd>${esc(t)}</dd>`).join('')}</dl>
+      <div class="hero-art">
+        <img src="/photos/couple.jpg" alt="Bride and groom" class="a1" />
+        <img src="/photos/mehndi-pair.jpg" alt="Mehndi hands" class="a2" />
+        <img src="/photos/bride-veil.jpg" alt="Bride in a red veil" class="a3" />
       </div>
-      ${timeline(s)}</div>`;
-    const prev = SHOOTS[(i + SHOOTS.length - 1) % SHOOTS.length], next = SHOOTS[(i + 1) % SHOOTS.length];
-    up.innerHTML = timeline(prev);
-    down.innerHTML = cardInner(next);
-    app.querySelectorAll('[data-bg]').forEach((b) => b.classList.toggle('on', +b.dataset.bg === i));
-    app.querySelectorAll('.op-list button').forEach((b) => b.classList.toggle('on', +b.dataset.i === i));
-  };
-  const show = (n) => { i = (n + SHOOTS.length) % SHOOTS.length; draw(); };
-  draw();
+    </section>
 
-  app.querySelectorAll('.op-list button').forEach((b) => b.addEventListener('click', () => show(+b.dataset.i)));
-  app.querySelectorAll('[data-step]').forEach((c) => c.addEventListener('click', () => show(i + +c.dataset.step)));
-  app.querySelector('[data-next]').addEventListener('click', () => show(i + 1));
-  const key = (e) => {
-    if (!document.body.classList.contains('op-body')) return document.removeEventListener('keydown', key);
-    if (e.key === 'ArrowDown') show(i + 1);
-    if (e.key === 'ArrowUp') show(i - 1);
-  };
-  document.addEventListener('keydown', key);
+    <section class="how" id="how">
+      <div class="how-col">
+        <span class="num">01</span><h3>You, the photographer</h3>
+        <p>Add a wedding with all its functions, give each shoot a crew, track editing tasks and payments due. Upload photos once.</p>
+      </div>
+      <div class="how-col">
+        <span class="num">02</span><h3>The couple</h3>
+        <p>They get their own login: their schedule, every photo, a heart to pick album favourites, and payments by UPI.</p>
+      </div>
+      <div class="how-col">
+        <span class="num">03</span><h3>The guests</h3>
+        <p>Scan the QR code at the venue, take a selfie, and see only the photos they appear in. Download or share on WhatsApp.</p>
+      </div>
+    </section>
 
-  const menu = app.querySelector('.op-menu'), other = app.querySelector('[data-other]');
-  other.addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; other.setAttribute('aria-expanded', String(!menu.hidden)); });
-  app.querySelector('.op').addEventListener('click', (e) => { if (!e.target.closest('.op-menu,[data-other]')) menu.hidden = true; });
-
-  app.querySelector('[data-pricing]').addEventListener('click', () => {
-    menu.hidden = true;
-    modal({
-      title: 'Simple pricing in rupees', wide: true,
-      html: `<div class="plans">
+    <section class="pricing" id="pricing">
+      <h2 class="display">Simple pricing in rupees</h2>
+      <div class="plans">
         <div class="plan"><h4>Starter</h4><p class="price">₹0</p><p class="muted">2 weddings, 2,000 photos</p></div>
         <div class="plan on"><h4>Studio</h4><p class="price">₹4,990<small>/year</small></p><p class="muted">Unlimited weddings, 1,00,000 photos, guest selfie search</p></div>
         <div class="plan"><h4>Pro</h4><p class="price">₹12,990<small>/year</small></p><p class="muted">5,00,000 photos, team logins, your own branding</p></div>
-      </div><p style="margin-top:18px"><a class="btn dark" href="/signup" data-link data-close>Get started free</a></p>`,
-    });
-  });
+      </div>
+      <a class="btn dark lg" href="/signup" data-link>Get started free</a>
+    </section>
 
-  app.querySelector('[data-logout]')?.addEventListener('click', async () => {
-    const { logout } = await import('../main.js');
-    logout();
-  });
+    <footer class="site-foot">
+      <span>© ${new Date().getFullYear()} YourStudio</span>
+      <a href="/find" data-link>Guest? Find your photos</a>
+      <a href="/prototype.html">Design prototype</a>
+      <span class="muted">Sample photos: Wikimedia Commons (CC BY-SA)</span>
+    </footer>
+  </main>`;
 
-  app.querySelector('[data-demo]')?.addEventListener('click', async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true; b.textContent = 'Opening…';
+  app.querySelector('[data-demo]').addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Setting up…';
     try {
       await api('/demo', { method: 'POST' });
       await loadSession();
       toast('Welcome! This is a demo studio with sample weddings.');
       go('/studio');
-    } catch (ex) { toast(ex.message, 'bad'); b.disabled = false; b.textContent = 'Demo'; }
+    } catch (ex) { toast(ex.message, 'bad'); e.target.disabled = false; e.target.textContent = 'Try the demo'; }
   });
 }
 

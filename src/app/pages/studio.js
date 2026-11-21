@@ -19,11 +19,12 @@ let app, parts;
 export async function studioPage(root, p) {
   app = root; parts = p;
   const section = parts[0] || '';
+  document.body.className = 'glass';
   app.innerHTML = `
   <div class="dash">
     <aside class="side">
       <a class="wordmark" href="/studio" data-link><b>${esc(session.studio?.name || 'Your')}</b></a>
-      <nav>${NAV.map(([k, l]) => `<a href="/studio${k ? '/' + k : ''}" data-link class="${section === k ? 'on' : ''}">${l}</a>`).join('')}</nav>
+      <nav>${NAV.map(([k, l], n) => `<a href="/studio${k ? '/' + k : ''}" data-link class="${section === k ? 'on' : ''}"><time>0${n + 1}</time>${l}</a>`).join('')}</nav>
       <button class="btn dark full" data-act="new-wedding">+ New wedding</button>
       <div class="side-me"><span class="av">${esc(initials(session.user.name))}</span><div><b>${esc(session.user.name)}</b><button class="link" data-act="logout">Log out</button></div></div>
     </aside>

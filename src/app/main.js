@@ -39,6 +39,7 @@ export async function render() {
   const user = session.user;
   window.scrollTo(0, 0);
   document.body.className = '';
+  document.body.style.removeProperty('--glass-photo');
 
   if (path === '/') return landing(app, session);
   if (path === '/find') return findWedding(app);

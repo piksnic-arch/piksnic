@@ -22,6 +22,8 @@ export async function couplePage(root, p) {
   }
   const w = d.wedding;
   const days = w.start_date ? daysFromToday(w.start_date) : null;
+  document.body.className = 'glass';
+  if (w.cover_photo_id) document.body.style.setProperty('--glass-photo', `url(/api/photos/${w.cover_photo_id}/thumb)`);
   app.innerHTML = `
   <div class="couple">
     <header class="c-top">

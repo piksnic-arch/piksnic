@@ -7,7 +7,7 @@ let stream = null;
 const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
 
 export async function guestPage(app, code) {
-  document.body.className = 'guest-body';
+  document.body.className = 'guest-body glass';
   app.innerHTML = `<main class="center-page"><p class="muted">Opening…</p></main>`;
   let w;
   try { w = await api('/g/' + code); }
@@ -15,6 +15,7 @@ export async function guestPage(app, code) {
     app.innerHTML = `<main class="center-page"><h1 class="display">Wedding not found</h1><p class="muted">${esc(ex.message)}</p><a class="btn dark" href="/find" data-link>Enter a code</a></main>`;
     return;
   }
+  if (w.has_cover) document.body.style.setProperty('--glass-photo', `url(/api/g/${code}/cover)`);
   const token = localStorage.getItem(KEY(code));
   const header = `<header class="g-head">${w.has_cover ? `<img src="/api/g/${code}/cover" alt="" />` : ''}
     <div><p class="eyebrow">${esc(w.studio)}</p><h1 class="display">${esc(w.couple)}</h1><p class="muted">${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</p></div></header>`;
