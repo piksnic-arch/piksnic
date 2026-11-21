@@ -1,4 +1,4 @@
-// Sign up (photographers), log in (everyone with an account), and the couple's invite page.
+// Log in (everyone with an account), and the couple's invite page.
 import { api, esc, field, fmtRange, logoHtml } from '../ui.js';
 import { go, loadSession } from '../main.js';
 
@@ -40,27 +40,10 @@ export function loginPage(app) {
       <p class="form-error" role="alert"></p>
       <button class="btn dark lg full" type="submit">Log in</button>
     </form>
-    <p class="switch">New photographer? <a href="/signup" data-link>Create your studio</a></p>
+    <p class="switch">New to piksnic? <a href="/signup" data-link>Create an account</a></p>
     <p class="switch">Wedding guest? <a href="/find" data-link>Find your photos</a></p>`);
   const next = new URLSearchParams(location.search).get('next');
   wire(app, '/login', (r) => go(next && next.startsWith('/') ? next : r.role === 'client' ? '/couple' : '/studio', { replace: true }));
-}
-
-export function signupPage(app) {
-  shell(app, `
-    <h1 class="display">Create your studio</h1>
-    <p class="muted">Free to start. You can add your team later.</p>
-    <form novalidate>
-      ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
-      ${field('Studio name', 'studio', { required: true, placeholder: 'e.g. Kapoor Films' })}
-      ${field('Mobile (for WhatsApp)', 'phone', { type: 'tel', placeholder: '98xxxxxxxx', attrs: 'autocomplete="tel"' })}
-      ${field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' })}
-      ${field('Password (8+ characters)', 'password', { type: 'password', required: true, attrs: 'autocomplete="new-password" minlength="8"' })}
-      <p class="form-error" role="alert"></p>
-      <button class="btn dark lg full" type="submit">Get started</button>
-    </form>
-    <p class="switch">Already have an account? <a href="/login" data-link>Log in</a></p>`);
-  wire(app, '/signup', () => go('/studio', { replace: true }));
 }
 
 export async function invitePage(app, token) {

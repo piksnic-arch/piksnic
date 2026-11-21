@@ -1,0 +1,172 @@
+// Sign up = a short onboarding: pick who you are, then a few quiet steps in the glass look of the inside pages.
+// Photographer → studio dashboard. Client/host → their home (gallery once a photographer links them).
+// Guest → no account: open photos with the code or link from the QR card.
+import { api, esc, field, logoHtml, fmtDate } from '../ui.js';
+import { go, loadSession, logout, session } from '../main.js';
+
+const KINDS = ['Wedding', 'Pre-wedding', 'Engagement', 'Birthday', 'Baby & family', 'Maternity', 'Portrait', 'Fashion', 'Corporate event', 'Product & brand', 'Other'];
+
+const ICON = {
+  photographer: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h3l1.6-2.2h6.8L17 8.5h3v10H4z"/><circle cx="12" cy="13.2" r="3.3"/></svg>',
+  client: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.5s-7-4.3-7-9.3A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7 2.2c0 5-7 9.3-7 9.3z"/></svg>',
+  guest: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/></svg>',
+};
+
+function frame(app, inner) {
+  document.body.className = 'glass ob-page' + (localStorage.getItem('theme') === 'dusk' ? ' dusk' : '');
+  app.innerHTML = `
+  <header class="fr-top"><a class="fr-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a></header>
+  <main class="ob"><section class="ob-card">${inner}</section></main>`;
+}
+
+const dots = (n, of) => `<div class="ob-dots" aria-label="Step ${n} of ${of}">${Array.from({ length: of }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>`;
+
+export function signupFlow(app) {
+  const as = new URLSearchParams(location.search).get('as');
+  if (as === 'photographer' || as === 'client') return roleForm(app, as);
+  if (as === 'guest') return guestStep(app);
+  frame(app, `
+    ${dots(1, 3)}
+    <p class="ob-eye">Welcome to piksnic</p>
+    <h1 class="ob-h">Who are you?</h1>
+    <p class="ob-sub">We'll set things up for you. It takes a minute.</p>
+    <div class="ob-roles">
+      <button type="button" class="ob-role" data-role="photographer">${ICON.photographer}<span><b>Photographer</b><small>Run your studio, deliver galleries</small></span></button>
+      <button type="button" class="ob-role" data-role="client">${ICON.client}<span><b>Client or host</b><small>See and pick photos from your event</small></span></button>
+      <button type="button" class="ob-role" data-role="guest">${ICON.guest}<span><b>Guest</b><small>Find your photos, no account needed</small></span></button>
+    </div>
+    <p class="ob-alt">Already have an account? <a href="/login" data-link>Log in</a></p>`);
+  app.querySelectorAll('[data-role]').forEach((b) => (b.onclick = () => {
+    history.replaceState(null, '', '/signup?as=' + b.dataset.role);
+    b.dataset.role === 'guest' ? guestStep(app) : roleForm(app, b.dataset.role);
+  }));
+}
+
+function roleForm(app, role) {
+  const photo = role === 'photographer';
+  const details = photo ? `
+      ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
+      ${field('Studio name', 'studio', { required: true, placeholder: 'e.g. Kapoor Films' })}
+      <div class="ob-row">${field('Mobile (for WhatsApp)', 'phone', { type: 'tel', placeholder: '98xxxxxxxx', attrs: 'autocomplete="tel"' })}${field('City', 'city', { placeholder: 'e.g. Jaipur' })}</div>
+      ${field('Website or Instagram (optional)', 'website', { placeholder: 'instagram.com/yourstudio' })}`
+    : `
+      ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
+      ${field('Event name', 'event_name', { required: true, placeholder: 'e.g. Ananya & Rohan’s wedding' })}
+      <div class="ob-row"><label class="field"><span>Type of event</span><select name="event_kind">${KINDS.map((k) => `<option>${k}</option>`).join('')}</select></label>${field('Date', 'event_date', { type: 'date' })}</div>
+      <div class="ob-row">${field('City', 'city')}${field('Mobile', 'phone', { type: 'tel', attrs: 'autocomplete="tel"' })}</div>
+      ${field('Your photographer (optional)', 'photographer', { placeholder: 'Studio name' })}`;
+  frame(app, `
+    ${dots(2, 3)}
+    <button type="button" class="ob-back" data-back aria-label="Back">←</button>
+    <form novalidate>
+      <div class="ob-step" data-step="1">
+        <p class="ob-eye">${photo ? 'Photographer' : 'Client or host'}</p>
+        <h1 class="ob-h">${photo ? 'About your studio' : 'About your event'}</h1>
+        <p class="ob-sub">${photo ? 'This shows on your galleries. You can change it later in Settings.' : 'So your photographer and your photos find you.'}</p>
+        ${details}
+      </div>
+      <div class="ob-step" data-step="2" hidden>
+        <p class="ob-eye">Last step</p>
+        <h1 class="ob-h">Create your login</h1>
+        <p class="ob-sub">${photo ? 'Free to start. You can add your team later.' : 'You’ll use this to come back to your photos any time.'}</p>
+        ${field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' })}
+        ${field('Password (8+ characters)', 'password', { type: 'password', required: true, attrs: 'autocomplete="new-password" minlength="8"' })}
+      </div>
+      <input type="hidden" name="role" value="${role}" />
+      <p class="form-error" role="alert"></p>
+      <button class="btn dark lg full" type="submit">Continue</button>
+    </form>`);
+  const f = app.querySelector('form'), err = f.querySelector('.form-error'), btn = f.querySelector('[type=submit]');
+  const steps = [...f.querySelectorAll('.ob-step')];
+  let at = 0;
+  const show = (i) => {
+    at = i;
+    steps.forEach((s, k) => { s.hidden = k !== i; });
+    steps[i].classList.remove('in'); void steps[i].offsetWidth; steps[i].classList.add('in');
+    app.querySelector('.ob-dots').outerHTML = dots(i + 2, 3);
+    btn.textContent = i ? (photo ? 'Create my studio' : 'Create my account') : 'Continue';
+    err.textContent = '';
+    steps[i].querySelector('input')?.focus({ preventScroll: true });
+  };
+  app.querySelector('[data-back]').onclick = () => (at ? show(0) : (history.replaceState(null, '', '/signup'), signupFlow(app)));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    const bad = [...steps[at].querySelectorAll('[required]')].find((x) => !x.value.trim());
+    if (bad) { err.textContent = `Please fill in “${bad.closest('.field').querySelector('span').textContent}”`; bad.focus(); return; }
+    if (at === 0) return show(1);
+    if (f.password.value.length < 8) { err.textContent = 'Password must be at least 8 characters'; return; }
+    btn.disabled = true; btn.textContent = 'Setting up…';
+    try {
+      await api('/signup', { method: 'POST', body: Object.fromEntries(new FormData(f)) });
+      await loadSession();
+      go(photo ? '/studio' : '/couple', { replace: true });
+    } catch (ex) {
+      err.textContent = ex.message; btn.disabled = false; btn.textContent = photo ? 'Create my studio' : 'Create my account';
+      if (/already exists/.test(ex.message)) err.innerHTML = `${esc(ex.message.replace(' Please log in.', ''))} <a href="/login" data-link>Log in</a>`;
+    }
+  });
+  show(0);
+}
+
+// Turns a code, a /g/ link or a gallery link into an address inside the app.
+function placeFor(v) {
+  v = v.trim();
+  const m = v.match(/\/(g\/[A-Za-z0-9]{4,12}|p\/[a-f0-9]{24}(?:\?k=[a-f0-9]+)?|invite\/[a-f0-9]{32})/);
+  if (m) return '/' + m[1].replace(/^g\/(.*)$/, (_, c) => 'g/' + c.toUpperCase());
+  const code = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return code.length >= 4 && code.length <= 12 ? '/g/' + code : null;
+}
+
+function guestStep(app) {
+  frame(app, `
+    ${dots(2, 2)}
+    <button type="button" class="ob-back" data-back aria-label="Back">←</button>
+    <p class="ob-eye">Guest</p>
+    <h1 class="ob-h">Find your photos</h1>
+    <p class="ob-sub">No account needed. Scan the QR code at the event with your phone camera, or enter the code or link you were sent.</p>
+    <form novalidate>
+      ${field('Code or link', 'code', { required: true, placeholder: 'e.g. K7M2QX', attrs: 'autocomplete="off" autocapitalize="characters"' })}
+      <p class="form-error" role="alert"></p>
+      <button class="btn dark lg full" type="submit">Open my photos</button>
+    </form>`);
+  app.querySelector('[data-back]').onclick = () => { history.replaceState(null, '', '/signup'); signupFlow(app); };
+  const f = app.querySelector('form'), err = f.querySelector('.form-error');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const to = placeFor(f.code.value);
+    if (!to) { err.textContent = 'That code doesn’t look right. It is 6 letters and numbers, like K7M2QX.'; return; }
+    if (to.startsWith('/g/')) {
+      try { await api('/g/' + to.slice(3)); } catch (ex) { err.textContent = ex.status === 404 ? 'We couldn’t find that code. Please check it and try again.' : ex.message; return; }
+    }
+    go(to);
+  });
+}
+
+// Home for a client/host who signed up before a photographer linked them.
+export function clientWaiting(app, profile) {
+  const pr = profile || {};
+  const meta = [pr.event_kind, pr.event_date ? fmtDate(pr.event_date) : '', pr.city].filter(Boolean).map(esc).join(' · ');
+  frame(app, `
+    <p class="ob-eye">Hi ${esc((session.user?.name || '').split(' ')[0])}</p>
+    <h1 class="ob-h">${esc(pr.event_name || 'Your event')}</h1>
+    ${meta ? `<p class="ob-sub">${meta}</p>` : ''}
+    <div class="ob-wait">
+      <span class="ob-pulse" aria-hidden="true"></span>
+      <p><b>Your gallery will appear here.</b><br>When ${pr.photographer ? esc(pr.photographer) : 'your photographer'} sends your private gallery link, open it once while logged in. After that your photos open right here.</p>
+    </div>
+    <form novalidate class="ob-open">
+      ${field('Got a gallery link already?', 'code', { placeholder: 'Paste the link or code', attrs: 'autocomplete="off"' })}
+      <p class="form-error" role="alert"></p>
+      <button class="btn ghost lg full" type="submit">Open</button>
+    </form>
+    <p class="ob-alt"><button type="button" class="link" data-out>Log out</button></p>`);
+  app.querySelector('[data-out]').onclick = logout;
+  const f = app.querySelector('form'), err = f.querySelector('.form-error');
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const to = placeFor(f.code.value);
+    if (!to) { err.textContent = 'Please paste the full link your photographer sent.'; return; }
+    go(to);
+  });
+}

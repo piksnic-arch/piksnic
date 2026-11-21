@@ -1,7 +1,8 @@
 // Page router: one page app, real addresses (/, /login, /studio/…, /couple, /g/CODE).
 import { api, toast } from './ui.js';
 import { landing, findWedding } from './pages/landing.js';
-import { loginPage, signupPage, invitePage } from './pages/auth.js';
+import { loginPage, invitePage } from './pages/auth.js';
+import { signupFlow } from './pages/onboarding.js';
 import { studioPage } from './pages/studio.js';
 import { couplePage } from './pages/couple.js';
 import { guestPage } from './pages/guest.js';
@@ -45,7 +46,7 @@ export async function render() {
   if (path === '/') return landing(app, session);
   if (path === '/find') return findWedding(app);
   if (path === '/login') return user ? go(homeFor(user), { replace: true }) : loginPage(app);
-  if (path === '/signup') return user ? go(homeFor(user), { replace: true }) : signupPage(app);
+  if (path === '/signup') return user ? go(homeFor(user), { replace: true }) : signupFlow(app);
   if (parts[0] === 'invite' && parts[1]) return invitePage(app, parts[1]);
   if (parts[0] === 'g' && parts[1]) return guestPage(app, parts[1].toUpperCase());
   if (parts[0] === 'p' && parts[1]) return galleryPage(app, parts[1].toLowerCase());

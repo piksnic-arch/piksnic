@@ -4,6 +4,7 @@ import { api, esc, rupees, fmtDate, fmtRange, fmtTime, daysFromToday, toast, con
 import { go, logout, session } from '../main.js';
 import { gridHtml, lightbox, downloadAll } from '../gallery.js';
 import { frameHtml, wireFrame } from '../frame.js';
+import { clientWaiting } from './onboarding.js';
 
 const TABS = [['', 'Our wedding'], ['photos', 'Photos'], ['payments', 'Payments']];
 const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
@@ -21,6 +22,7 @@ export async function couplePage(root, p) {
     app.querySelector('[data-out]').onclick = logout;
     return;
   }
+  if (!d.wedding) return clientWaiting(app, d.profile);
   const w = d.wedding;
   // Clients only ever see their photo gallery, never a dashboard.
   if (w.gallery_token) return go('/p/' + w.gallery_token, { replace: true });

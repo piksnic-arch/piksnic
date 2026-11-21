@@ -865,3 +865,47 @@ body.guest-gal .link{color:var(--g-ink)}
   .hero-text.glassy{padding:28px 22px;border-radius:18px}
 }
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glassy{background:rgba(255,255,255,.85)}}
+
+/* Onboarding (sign up) — same glass as the inside pages */
+.ob{min-height:100vh;display:grid;place-items:center;padding:110px 20px 60px}
+.ob-card{position:relative;width:min(460px,100%);padding:40px 34px 32px;border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.42);backdrop-filter:blur(30px) saturate(1.15);-webkit-backdrop-filter:blur(30px) saturate(1.15);box-shadow:0 1px 0 rgba(255,255,255,.1) inset,0 50px 90px -30px rgba(18,28,26,.16),0 18px 40px -18px rgba(18,28,26,.1);animation:cardin .6s cubic-bezier(.22,.9,.24,1)}
+.ob-dots{display:flex;gap:5px;margin-bottom:26px}
+.ob-dots i{width:18px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);transition:background .4s,width .4s}
+.ob-dots i.on{background:#fff;width:26px}
+.ob-back{position:absolute;top:28px;right:28px;width:30px;height:30px;border-radius:50%;border:1px solid rgba(255,255,255,.26);background:rgba(255,255,255,.06);color:#fff;font-size:15px;line-height:1;transition:background .2s}
+.ob-back:hover{background:rgba(255,255,255,.18)}
+.ob-eye{margin:0 0 8px;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.66)}
+.ob-h{margin:0 0 8px;font-family:var(--sans);font-size:26px;font-weight:400;letter-spacing:-.02em;line-height:1.15}
+.ob-sub{margin:0 0 24px;color:rgba(255,255,255,.74);font-size:14px;line-height:1.5}
+.ob-roles{display:flex;flex-direction:column;gap:10px}
+.ob-role{display:flex;align-items:center;gap:14px;width:100%;padding:15px 16px;text-align:left;color:#fff;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);transition:background .25s,border-color .25s,transform .25s}
+.ob-role:hover,.ob-role:focus-visible{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.55);transform:translateY(-1px)}
+.ob-role svg{flex:none;width:38px;height:38px;padding:9px;border-radius:10px;background:rgba(255,255,255,.1);fill:none;stroke:#fff;stroke-width:1.4;stroke-linejoin:round}
+.ob-role b{display:block;font-weight:500;font-size:15px;letter-spacing:-.01em}
+.ob-role small{display:block;margin-top:2px;font-size:12.5px;color:rgba(255,255,255,.66)}
+.ob-alt{margin:22px 0 0;font-size:13px;color:rgba(255,255,255,.66);text-align:center}
+.ob-alt a,.ob-alt .link{color:#fff}
+.ob form{display:flex;flex-direction:column;gap:12px}
+.ob .field{margin:0}
+.ob-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ob select{width:100%}
+.ob-step.in{animation:obin .45s cubic-bezier(.22,.9,.24,1)}
+.ob-step{display:flex;flex-direction:column;gap:12px}
+.ob-step[hidden]{display:none}
+.ob-step .ob-h{margin-bottom:0}.ob-step .ob-sub{margin-bottom:8px}
+@keyframes obin{from{opacity:0;transform:translateX(14px)}}
+.ob .btn.full{margin-top:6px}
+.ob .form-error{margin:0;min-height:0}
+.ob .form-error a{color:#fff;text-decoration:underline}
+.ob-wait{display:flex;gap:14px;align-items:flex-start;margin:6px 0 22px;padding:16px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18)}
+.ob-wait p{margin:0;font-size:13.5px;line-height:1.55;color:rgba(255,255,255,.8)}
+.ob-wait b{color:#fff;font-weight:500}.ob-wait em{font-style:normal;color:#fff}
+.ob-pulse{flex:none;width:9px;height:9px;margin-top:6px;border-radius:50%;background:#fff;animation:obpulse 2.2s ease-in-out infinite}
+@keyframes obpulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
+@media (max-width:560px){
+  .ob{padding:86px 12px 40px;align-items:start}
+  .ob-card{padding:30px 20px 24px}
+  .ob-back{top:22px;right:18px}
+  .ob-row{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){.ob-card,.ob-step.in,.ob-pulse{animation:none}}

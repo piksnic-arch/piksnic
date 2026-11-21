@@ -92,19 +92,33 @@ async function startSession(env, userId) {
 
 async function signup(req, env) {
   const b = await body(req);
+  const role = b.role === 'client' ? 'client' : 'photographer';
   const name = str(b.name, 80), studio = str(b.studio, 80), email = str(b.email, 120).toLowerCase(), phone = str(b.phone, 20);
   const password = String(b.password || '');
-  need(name && studio, 400, 'Please enter your name and studio name');
+  need(name, 400, 'Please enter your name');
+  if (role === 'photographer') need(studio, 400, 'Please enter your studio name');
+  else need(str(b.event_name, 100), 400, 'Please give your event a name');
+  if (b.event_date) need(/^\d{4}-\d{2}-\d{2}$/.test(String(b.event_date)), 400, 'Please pick a valid date');
   need(isEmail(email), 400, 'Please enter a valid email');
   need(password.length >= 8, 400, 'Password must be at least 8 characters');
   const exists = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
   need(!exists, 409, 'An account with this email already exists. Please log in.');
-  const s = await env.DB.prepare('INSERT INTO studios (name, phone) VALUES (?, ?) RETURNING id').bind(studio, phone).first();
   const { hash, salt } = await hashPassword(password);
-  const u = await env.DB.prepare(
-    "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, ?, ?, 'photographer', ?, ?, ?) RETURNING id"
-  ).bind(email, name, phone, s.id, hash, salt).first();
-  return json({ ok: true, role: 'photographer' }, 201, { 'set-cookie': await startSession(env, u.id) });
+  let u;
+  if (role === 'photographer') {
+    const s = await env.DB.prepare('INSERT INTO studios (name, phone, city, website) VALUES (?, ?, ?, ?) RETURNING id')
+      .bind(studio, phone, str(b.city, 60), str(b.website, 120)).first();
+    u = await env.DB.prepare(
+      "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, ?, ?, 'photographer', ?, ?, ?) RETURNING id"
+    ).bind(email, name, phone, s.id, hash, salt).first();
+  } else {
+    u = await env.DB.prepare(
+      "INSERT INTO users (email, name, phone, role, password_hash, salt) VALUES (?, ?, ?, 'client', ?, ?) RETURNING id"
+    ).bind(email, name, phone, hash, salt).first();
+    await env.DB.prepare('INSERT INTO client_profiles (user_id, event_name, event_kind, event_date, city, photographer) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(u.id, str(b.event_name, 100), str(b.event_kind, 40), str(b.event_date, 10), str(b.city, 60), str(b.photographer, 80)).run();
+  }
+  return json({ ok: true, role }, 201, { 'set-cookie': await startSession(env, u.id) });
 }
 
 async function login(req, env) {
@@ -662,6 +676,13 @@ async function galleryView(env, user, token, key) {
   need(w, 404, 'Gallery not found');
   const owner = user?.role === 'photographer' && user.studio_id === w.studio_id;
   // The private client key only works while the gallery is shared (its photos are served through the share link).
+  // A client/host who signed up on their own gets this project saved to their account the first time
+  // they open their private link while logged in (only if no one else holds it yet).
+  if (user?.role === 'client' && w.gallery_on && key && key === w.invite_token && !w.client_user_id
+    && !(await env.DB.prepare('SELECT 1 FROM weddings WHERE client_user_id = ?').bind(user.id).first())) {
+    await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ? AND client_user_id IS NULL').bind(user.id, user.email, w.id).run();
+    w.client_user_id = user.id;
+  }
   const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!w.gallery_on && !!key && key === w.invite_token);
   need(w.gallery_on || owner || couple, 404, 'This gallery is not shared yet');
   const picks = couple ? (await env.DB.prepare('SELECT photo_id FROM picks WHERE wedding_id = ?').bind(w.id).all()).results.map((r) => r.photo_id) : [];
@@ -699,6 +720,14 @@ async function gallerySendPicks(req, env, user, token) {
 
 // ---------- couple (client) ----------
 async function clientHome(env, user) {
+  need(user, 401, 'Please log in');
+  need(user.role === 'client', 403, 'Only clients can do this');
+  const linked = await env.DB.prepare('SELECT id FROM weddings WHERE client_user_id = ? LIMIT 1').bind(user.id).first();
+  if (!linked) {
+    // Signed up on their own: no photographer has linked them yet.
+    const profile = await env.DB.prepare('SELECT event_name, event_kind, event_date, city, photographer FROM client_profiles WHERE user_id = ?').bind(user.id).first();
+    return json({ wedding: null, profile: profile || null });
+  }
   const w = await clientWedding(env, user);
   const studio = await env.DB.prepare('SELECT name, phone, upi_id FROM studios WHERE id = ?').bind(w.studio_id).first();
   const events = await eventsWithCrew(env, [w.id]);
