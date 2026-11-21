@@ -1,5 +1,5 @@
 // Public pages: the landing page with "Get started", and "Find your wedding photos" for guests.
-import { api, toast } from '../ui.js';
+import { api, toast, logoHtml } from '../ui.js';
 import { go, loadSession } from '../main.js';
 
 export function landing(app, session) {
@@ -7,7 +7,7 @@ export function landing(app, session) {
   const dash = u ? (u.role === 'photographer' ? '/studio' : '/couple') : null;
   app.innerHTML = `
   <header class="site-top">
-    <a class="wordmark" href="/" data-link><b>Your</b>Studio</a>
+    <a class="wordmark" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
     <nav class="site-links">
       <a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find my photos</a>
     </nav>
@@ -62,7 +62,7 @@ export function landing(app, session) {
     </section>
 
     <footer class="site-foot">
-      <span>© ${new Date().getFullYear()} YourStudio</span>
+      <span>© ${new Date().getFullYear()} piksnic</span>
       <a href="/find" data-link>Guest? Find your photos</a>
       <a href="/prototype.html">Design prototype</a>
       <span class="muted">Sample photos: Wikimedia Commons (CC BY-SA)</span>
@@ -83,7 +83,7 @@ export function landing(app, session) {
 export function findWedding(app) {
   app.innerHTML = `
   <main class="center-page">
-    <a class="wordmark" href="/" data-link><b>Your</b>Studio</a>
+    <a class="wordmark" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
     <h1 class="display">Find your wedding photos</h1>
     <p class="muted">Enter the wedding code from the QR card or the link you were sent.</p>
     <form class="code-form">

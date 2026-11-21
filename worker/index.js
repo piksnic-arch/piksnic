@@ -1,4 +1,4 @@
-// Server code for the studio app (Cloudflare Worker + D1).
+// Server code for piksnic (Cloudflare Worker + D1).
 // Photographers and couples have accounts; guests use a wedding code plus a private guest token.
 
 const SESSION_DAYS = 30;

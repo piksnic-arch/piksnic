@@ -1,4 +1,4 @@
-# Studio app
+# piksnic (studio app)
 
 Photography SaaS for any shoot (weddings first, also portraits, events, families, brands): photographer dashboard, client gallery, guest selfie search. A "project" in the UI is a `weddings` row (with `kind`), under `/studio/weddings`.
 
@@ -11,6 +11,7 @@ Photography SaaS for any shoot (weddings first, also portraits, events, families
 - Clients only ever see the gallery: private client link `/p/<token>?k=<invite_token>` adds "Send favourites" (POST `/api/gallery/:token/picks`); logged-in couples are redirected to their gallery. Guest page `/g/CODE` uses the gallery look.
 - Shareable gallery `/p/<gallery_token>` (`src/app/pages/gallery-page.js`, API `/api/gallery/:token`, photos via `?gk=`); Pixieset-style design set in each project's Gallery tab with a live preview drawn in the tab ("Open full preview" uses `?embed&d_*` overrides): cover inset/full/split, font modern/classic, colour ivory/sand/noir, photo size regular/large, spacing airy/tight, cover photo + position, downloads (several photos download as one .zip, built in the browser by `downloadAll` in `src/app/gallery.js`). "Add sample photos" only shows with `?samples` in the address (for tests).
 - Photos are stored as blobs in D1 (fine for testing; move to R2/object storage before real customers).
+- Brand: **piksnic** (always lowercase). Logo = `logoHtml()` in `src/app/ui.js` (cloud icon in currentColor + Outfit 700 wordmark); files `public/piksnic-icon.svg`, `public/favicon.svg`. Galleries stay in the studio's name with a small "Delivered with piksnic" footer credit.
 
 - Install: `npm install`
 - Start: `PORT=5173 npm run dev` (builds, applies migrations to the local database in `.wrangler/`, runs `wrangler dev`). No hot reload: restart after changes.

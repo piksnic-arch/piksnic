@@ -116,3 +116,10 @@ export const field = (label, name, { type = 'text', value = '', required = false
   `<label class="field"><span>${esc(label)}</span><input type="${type}" name="${name}" value="${esc(value)}" placeholder="${esc(placeholder)}" ${required ? 'required' : ''} ${attrs} /></label>`;
 
 export const statusLabel = { booked: 'Booked', shot: 'Shot', editing: 'Editing', delivered: 'Delivered' };
+
+// piksnic logo: cloud icon (figure knocked out, takes the text colour) + wordmark.
+let logoN = 0;
+export function logoHtml(cls = '') {
+  const id = 'pkm' + ++logoN;
+  return `<span class="pk-logo ${cls}"><svg class="pk-icon" viewBox="210 365 835 520" aria-hidden="true"><mask id="${id}"><g fill="#fff"><circle cx="380" cy="715" r="163"/><circle cx="500" cy="527" r="153"/><circle cx="757" cy="590" r="150"/><circle cx="870" cy="713" r="165"/><rect x="380" y="600" width="490" height="278"/></g><g fill="#000"><circle cx="502" cy="512" r="92"/><path d="M330 757a130 130 0 0 1 130-130h80a150 150 0 0 1 100 40v155H385a55 55 0 0 1-55-55z"/></g><circle cx="675" cy="752" r="108" fill="#fff"/><path d="M675 700v105M622 752h105" stroke="#000" stroke-width="36" stroke-linecap="round"/></mask><rect x="210" y="365" width="835" height="520" fill="currentColor" mask="url(#${id})"/></svg><span class="pk-word">piksnic</span></span>`;
+}

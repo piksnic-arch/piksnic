@@ -839,3 +839,13 @@ body.guest-gal .link{color:var(--g-ink)}
 .pj-dot.on{color:#fff}.pj-dot.on::before{background:#8fe3a8;box-shadow:0 0 0 3px rgba(143,227,168,.18)}
 @media (max-width:900px){.pj{grid-template-columns:84px minmax(0,1fr);gap:12px;padding:12px}.pj-stats{grid-template-columns:1fr}.pj-strip img{width:28px;height:34px}.pj-share .link{margin-left:0}}
 .gal-tabs.solo{visibility:hidden}
+
+/* piksnic logo */
+.pk-logo{display:inline-flex;align-items:center;gap:.42em;line-height:1;color:inherit}
+.pk-icon{height:1.05em;width:auto;flex:none;overflow:visible}
+.pk-word{font-family:'Outfit',system-ui,sans-serif;font-weight:700;letter-spacing:-.025em;font-size:1.25em}
+.wordmark .pk-logo{font-size:17px}
+.fr-brand .pk-logo{font-size:16px}
+.gal-made{margin-top:18px;display:inline-flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.08em;color:var(--g-mute);text-decoration:none;opacity:.8}
+.gal-made .pk-logo{font-size:10px;letter-spacing:0}
+.gal-made:hover{opacity:1}

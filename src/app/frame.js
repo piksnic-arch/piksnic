@@ -1,10 +1,8 @@
 // Frame shared by the inside pages (reference look): logo top left, small mono menu under it,
 // live clock + date and colour toggle top right, a short line bottom left, studio + log out bottom right.
-import { esc } from './ui.js';
+import { esc, logoHtml } from './ui.js';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-const mark = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-  <path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>`;
 
 function clockText() {
   const d = new Date();
@@ -17,7 +15,7 @@ export function frameHtml({ brand, home, items, active, left, right }) {
   const [t, dt] = clockText();
   return `
   <header class="fr-top">
-    <a class="fr-brand" href="${home}" data-link><span class="fr-mark">${mark}</span>${esc(brand)}</a>
+    <a class="fr-brand" href="${home}" data-link aria-label="piksnic, ${esc(brand)}">${logoHtml()}</a>
     <nav class="fr-nav" aria-label="Menu">${items.map(([href, label, key]) => `<a href="${href}" data-link data-k="${key}" class="${key === active ? 'on' : ''}">${esc(label)}</a>`).join('')}</nav>
   </header>
   <div class="fr-side">

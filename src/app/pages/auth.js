@@ -1,5 +1,5 @@
 // Sign up (photographers), log in (everyone with an account), and the couple's invite page.
-import { api, esc, field, fmtRange } from '../ui.js';
+import { api, esc, field, fmtRange, logoHtml } from '../ui.js';
 import { go, loadSession } from '../main.js';
 
 function shell(app, inner) {
@@ -7,7 +7,7 @@ function shell(app, inner) {
   <main class="auth">
     <div class="auth-art"><img src="/photos/bride-portrait.jpg" alt="" /><p>“Every guest found their photos before the reception ended.”</p></div>
     <div class="auth-side">
-      <a class="wordmark" href="/" data-link><b>Your</b>Studio</a>
+      <a class="wordmark" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
       <div class="auth-box">${inner}</div>
     </div>
   </main>`;

@@ -1,7 +1,7 @@
 // Shareable client gallery (/p/<token>), in the quiet Pixieset manner: a cover (inset, full or split),
 // a slim bar with sections and icon actions, and a plain masonry grid with generous spacing.
 // Works for any shoot: weddings, portraits, events, families, brands.
-import { api, esc, fmtRange, toast, copyText } from '../ui.js';
+import { api, esc, fmtRange, toast, copyText, logoHtml } from '../ui.js';
 import { downloadAll } from '../gallery.js';
 
 const ICON = {
@@ -79,6 +79,7 @@ export async function galleryPage(app, token) {
     <p class="gal-foot-name">${esc(g.studio)}</p>
     ${g.studio_website ? `<a class="gal-foot-web" href="${esc(/^https?:/.test(g.studio_website) ? g.studio_website : 'https://' + g.studio_website)}" target="_blank" rel="noopener">${esc(g.studio_website.replace(/^https?:\/\//, ''))}</a>` : ''}
     <button class="gal-top" data-top>Back to top</button>
+    <a class="gal-made" href="/" target="_blank" rel="noopener">Delivered with ${logoHtml()}</a>
   </footer>`;
 
   const grid = app.querySelector('.gal-grid'), bar = app.querySelector('.gal-bar');
