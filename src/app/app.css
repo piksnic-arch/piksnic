@@ -273,9 +273,7 @@ body.glass::before{content:'';position:fixed;inset:-8%;z-index:-2;filter:blur(30
     radial-gradient(ellipse 50% 40% at 60% 104%,var(--g-leaf) 0%,transparent 70%),
     linear-gradient(180deg,var(--g-top) 0%,var(--g-mid) 52%,var(--g-low) 100%)}
 body.glass::selection{background:rgba(255,255,255,.3)}
-body.glass::after{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.5;mix-blend-mode:overlay;
-  background:repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px),
-  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.35'/%3E%3C/svg%3E")}
+body.glass .dash-main>.pad.empty-hero{display:grid;place-items:center;padding-top:40px}
 body.glass .display{font-family:var(--sans);font-weight:400;letter-spacing:-.025em;line-height:1.08}
 body.glass .display em{font-style:normal;color:var(--mute)}
 body.glass .h2,body.glass .eyebrow,body.glass .label{font-family:var(--mono);font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.66)}
@@ -339,7 +337,7 @@ body.glass .dash{display:block}
 body.glass .dash-main{padding:125px 24px 120px}
 body.glass .dash-main>.pad,body.glass .couple>.pad,body.glass .g-card,body.glass .g-results{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.42);border-radius:10px;backdrop-filter:blur(30px) saturate(1.15);-webkit-backdrop-filter:blur(30px) saturate(1.15);box-shadow:0 1px 0 rgba(255,255,255,.1) inset}
 body.glass .dash-main>.pad,body.glass .couple>.pad{position:relative;width:min(880px,calc(100vw - 440px));margin:0 auto;padding:78px 27px 40px;min-height:calc(100vh - 250px);animation:cardin .6s cubic-bezier(.22,.9,.24,1)}
-body.glass .dash-main>.pad::before,body.glass .couple>.pad::before{content:'';position:absolute;left:27px;top:27px;width:26px;height:26px;opacity:.95;
+body.glass .dash-main>.pad::before,body.glass .couple>.pad::before{content:none;position:absolute;left:27px;top:27px;width:26px;height:26px;opacity:.95;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M13 1v24M2.6 7l20.8 12M2.6 19L23.4 7'/%3E%3C/svg%3E") center/contain no-repeat}
 @keyframes cardin{from{opacity:0;transform:translateY(14px)}}
 body.glass .dash-main h1.display,body.glass .c-hero h1{font-size:19px;font-weight:400;letter-spacing:-.01em;line-height:1.2}

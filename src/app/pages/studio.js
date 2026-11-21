@@ -142,16 +142,15 @@ async function todayView(view) {
 
   if (!o.weddings.length) {
     view.innerHTML = `<div class="pad empty-hero">
-      <div class="btns"><button class="btn dark lg" data-new>+ Add wedding</button><button class="btn ghost lg" data-upload>Upload photos</button></div>
+      <div class="btns"><button class="btn ghost lg" data-upload>Upload photos</button></div>
     </div>`;
-    view.querySelector('[data-new]').onclick = () => newWedding();
     view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
     return;
   }
 
   view.innerHTML = `<div class="pad">
     <div class="head-row"><h1 class="display">${hello}, <em>${esc(name)}.</em></h1>
-      <div class="btns"><button class="btn dark" data-new>+ Add wedding</button><button class="btn ghost" data-upload>Upload photos</button></div></div>
+      <div class="btns"><button class="btn ghost" data-upload>Upload photos</button></div></div>
     <p class="lead muted">${upcoming.length ? `${upcoming.length} shoot${upcoming.length > 1 ? 's' : ''} in the next two weeks.` : 'No shoots in the next two weeks.'}</p>
 
     <div class="stats">
@@ -197,7 +196,6 @@ async function todayView(view) {
     </div>
   </div>`;
 
-  view.querySelector('[data-new]').onclick = () => newWedding();
   view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
   view.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', async () => {
     await api('/tasks/' + c.dataset.done, { method: 'PATCH', body: { status: 'done' } }); toast('Task done'); refresh();
