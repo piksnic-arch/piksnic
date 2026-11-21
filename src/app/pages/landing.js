@@ -13,6 +13,10 @@ export function landing(app, session) {
     heart: '<path d="M12 19.5s-7-4.3-7-9.3A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7 2.2c0 5-7 9.3-7 9.3z"/>',
     chat: '<path d="M5 18.5l1.2-3.4A7 7 0 1 1 9 18z"/>',
     zip: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/>',
+    cloud: '<path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.4 9.1 4.7 4.7 0 0 0 7 18.5z"/><path d="M12 16v-5M9.8 13l2.2-2.2 2.2 2.2"/>',
+    ai: '<path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
+    share: '<circle cx="6.5" cy="12" r="2.3"/><circle cx="17.5" cy="6.5" r="2.3"/><circle cx="17.5" cy="17.5" r="2.3"/><path d="M8.6 11l6.8-3.4M8.6 13l6.8 3.4"/>',
+    cal: '<path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4"/><path d="M9 14.5l2 2 4-4"/>',
     folder: '<path d="M4 7a1 1 0 0 1 1-1h4.5l2 2H19a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M8.5 13.5l2 2 4-4"/>',
   };
   const ic = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -21,67 +25,68 @@ export function landing(app, session) {
   const plan = (h, price, per, t, on) => `<div class="lx-cell lx-plan ${on ? 'on' : ''}"><i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i><h3>${h}</h3><p class="lx-price">${price}<small>${per}</small></p><p>${t}</p></div>`;
   app.innerHTML = `
   <div class="lx-bg" aria-hidden="true"></div>
-  <div class="lx-window">
-    <section class="lx-hero">
-      <header class="lx-top">
-        <a class="lx-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
-        <nav class="lx-nav" aria-label="Menu">
-          <a href="/" data-link class="on">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find photos</a>
-          ${dash ? `<a class="lx-cta" href="${dash}" data-link>Open dashboard</a>` : `<a href="/login" data-link>Log in</a><a class="lx-cta" href="/signup" data-link>Get started</a>`}
-        </nav>
-      </header>
-      <div class="lx-head">
-        <p class="lx-eye"><i></i>piksnic</p>
-        <h1>Your photos, delivered<br>beautifully. Every time.</h1>
-        <p class="lx-lead">Upload a shoot once. Share a gallery your clients love, collect their favourites,
-          and let every guest find their own photos with one selfie.</p>
-        <div class="lx-btns">
-          <a class="lx-btn light" href="/signup" data-link>Start for free</a>
-          <button class="lx-btn glass" data-demo><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Try the demo</button>
-        </div>
+  <section class="lx-hero">
+    <header class="lx-top">
+      <a class="lx-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
+      <nav class="lx-nav" aria-label="Menu">
+        <a href="/" data-link class="on">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find photos</a>
+        ${dash ? `<a class="lx-cta" href="${dash}" data-link>Open dashboard</a>` : `<a href="/login" data-link>Log in</a><a class="lx-cta" href="/signup" data-link>Get started</a>`}
+      </nav>
+    </header>
+    <div class="lx-head">
+      <p class="lx-eye"><i></i>The photo platform for photographers</p>
+      <h1>Store, share and deliver<br>every photo, beautifully.</h1>
+      <p class="lx-lead">Cloud photo storage, stunning client galleries, AI face recognition and event management.
+        Everything your studio needs, in one calm place.</p>
+      <div class="lx-btns">
+        <a class="lx-btn light" href="/signup" data-link>Start for free</a>
+        <button class="lx-btn glass" data-demo><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Try the demo</button>
       </div>
-      <div class="lx-map">
-        <svg class="lx-lines" viewBox="0 0 760 300" aria-hidden="true">
-          <path d="M218 46H262Q284 46 284 68V128Q284 150 306 150"/><path d="M238 150H306"/><path d="M226 254H262Q284 254 284 232V172Q284 150 306 150"/>
-          <path d="M542 46H498Q476 46 476 68V128Q476 150 454 150"/><path d="M522 150H454"/><path d="M534 254H498Q476 254 476 232V172Q476 150 454 150"/>
-        </svg>
-        <div class="lx-logo">${logoHtml()}</div>
-        ${chip('gallery', 'Client galleries', 218, 46, 'l')}${chip('face', 'Selfie search', 238, 150, 'l')}${chip('qr', 'QR for guests', 226, 254, 'l')}
-        ${chip('heart', 'Favourites', 542, 46, 'r')}${chip('chat', 'WhatsApp sharing', 522, 150, 'r')}${chip('zip', 'One-click downloads', 534, 254, 'r')}
-      </div>
-    </section>
+    </div>
+    <div class="lx-map">
+      <svg class="lx-lines" viewBox="0 0 760 300" aria-hidden="true">
+        <path d="M240 30H256Q270 30 270 44V256Q270 270 256 270H240"/><path d="M222 110H270M222 190H270M270 150H292"/>
+        <path d="M520 30H504Q490 30 490 44V256Q490 270 504 270H520"/><path d="M538 110H490M538 190H490M490 150H468"/>
+      </svg>
+      <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
+      ${chip('cloud', 'Cloud photo storage', 240, 30, 'l')}${chip('ai', 'AI face recognition', 222, 110, 'l')}${chip('face', 'Guest selfie search', 222, 190, 'l')}${chip('qr', 'QR event access', 240, 270, 'l')}
+      ${chip('gallery', 'Client galleries', 520, 30, 'r')}${chip('share', 'Photo sharing', 538, 110, 'r')}${chip('heart', 'Favourites & picks', 538, 190, 'r')}${chip('cal', 'Event management', 520, 270, 'r')}
+    </div>
+    <a class="lx-scroll" href="#features" aria-label="See features"><span></span></a>
+  </section>
 
-    <section class="lx-paper" id="features">
-      <p class="lx-eye dark"><i></i>One platform</p>
-      <h2>One calm place. Every shoot delivered.</h2>
-      <p class="lx-sub">Weddings, portraits, events, families and brands. piksnic brings your projects, galleries,
-        client picks and guest photos together, so delivering feels as good as shooting.</p>
-      <div class="lx-grid">
-        ${cell('folder', 'Projects &amp; tasks', 'Every shoot with its dates, client, photos, editing progress and to-dos in one view.')}
-        ${cell('gallery', 'Client galleries', 'Elegant, Pixieset-style galleries with your name on them. Choose the cover, fonts and colours.')}
-        ${cell('heart', 'Picks &amp; downloads', 'Clients heart their favourites and send them to you. Everyone downloads in one tap.')}
-        ${cell('face', 'Guest selfie search', 'Guests scan a QR code, take a selfie and see only the photos they are in.')}
-      </div>
+  <section class="lx-paper" id="features">
+    <p class="lx-eye"><i></i>Everything in one place</p>
+    <h2>One platform. Every shoot, delivered.</h2>
+    <p class="lx-sub">Weddings, portraits, events, families and brands. Upload once, and piksnic stores, organises,
+      shares and finds every photo for you, your clients and their guests.</p>
+    <div class="lx-grid">
+      ${cell('cloud', 'Cloud photo storage', 'Every shoot safely stored online in full quality. Upload from anywhere, find any photo in seconds.')}
+      ${cell('ai', 'AI face recognition', 'piksnic recognises faces in every photo automatically, so guests find themselves with one selfie.')}
+      ${cell('gallery', 'Beautiful galleries', 'Elegant client galleries with your studio name. Choose the cover, fonts, colours and layout.')}
+      ${cell('share', 'Photo sharing', 'Share by private link, WhatsApp or a QR code at the venue. Clients and guests download in one tap.')}
+      ${cell('cal', 'Event management', 'Every project with its dates, client, tasks, editing progress and calendar, in one view.')}
+      ${cell('heart', 'Favourites &amp; picks', 'Clients heart their favourite photos and send them to you for the album, straight from the gallery.')}
+    </div>
 
-      <div class="lx-pricing" id="pricing">
-        <p class="lx-eye dark"><i></i>Pricing</p>
-        <h2>Simple pricing in rupees.</h2>
-        <div class="lx-grid three">
-          ${plan('Starter', '₹0', '', '2 projects, 2,000 photos. Free forever.')}
-          ${plan('Studio', '₹4,990', '/year', 'Unlimited projects, 1,00,000 photos, guest selfie search.', true)}
-          ${plan('Pro', '₹12,990', '/year', '5,00,000 photos, team logins, your own branding.')}
-        </div>
-        <a class="lx-btn dark" href="/signup" data-link>Get started free</a>
+    <div class="lx-pricing" id="pricing">
+      <p class="lx-eye"><i></i>Pricing</p>
+      <h2>Simple pricing in rupees.</h2>
+      <div class="lx-grid three">
+        ${plan('Starter', '₹0', '', '2 projects, 2,000 photos. Free forever.')}
+        ${plan('Studio', '₹4,990', '/year', 'Unlimited projects, 1,00,000 photos, AI guest selfie search.', true)}
+        ${plan('Pro', '₹12,990', '/year', '5,00,000 photos, team logins, your own branding.')}
       </div>
+      <a class="lx-btn light" href="/signup" data-link>Get started free</a>
+    </div>
 
-      <footer class="lx-foot">
-        <span>© ${new Date().getFullYear()} piksnic</span>
-        <a href="/find" data-link>Guest? Find your photos</a>
-        <a href="/login" data-link>Log in</a>
-        <span class="muted">Photos: Wikimedia Commons (CC0 / CC BY-SA)</span>
-      </footer>
-    </section>
-  </div>`;
+    <footer class="lx-foot">
+      <span>© ${new Date().getFullYear()} piksnic</span>
+      <a href="/find" data-link>Guest? Find your photos</a>
+      <a href="/login" data-link>Log in</a>
+      <span>Photo: Wikimedia Commons (CC0)</span>
+    </footer>
+  </section>`;
 
   app.querySelector('[data-demo]').addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Setting up…';
