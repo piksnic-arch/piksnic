@@ -25,26 +25,13 @@ function toast(msg) {
 // ---------- 1 HOME: mosaic (reference 1) ----------
 const mosaic = [
   { c: '1', r: '1 / 3', img: 'bride-portrait', tag: 'Reception', tagL: true },
-  { c: '1', r: '3', img: 'hands-mehndi' },
-  { c: '2', r: '1', img: 'haldi-face' },
-  { c: '2', r: '2 / 4', img: 'bride-flowers', hideM: true },
-  { c: '3', r: '1', img: 'turmeric', hideM: true },
-  { c: '3', r: '2', html: `<div class="tile txt" style="grid-column:3;grid-row:2"><h4>Payments due</h4><p>₹1,85,000 from 3 couples. Next one on 10 Dec.</p><a class="go" href="#weddings" data-view="clients">View <span>›</span></a></div>` },
-  { c: '3', r: '3', img: 'mehndi-green' },
-  { c: '4 / 6', r: '1 / 3', img: 'couple', tag: 'Ananya & Rohan' },
-  { c: '4', r: '3', img: 'couple-hands' },
-  { c: '5', r: '3', img: 'mehndi-pair', tag: 'Mehndi' },
-  { c: '6', r: '1 / 3', img: 'bride-sisters', tag: 'Haldi · 3 Dec' },
-  { c: '6', r: '3', img: 'ritual' },
-  { c: '7', r: '1', img: 'haldi-family', hideM: true },
-  { c: '7', r: '2', html: `<div class="tile txt dark" style="grid-column:7;grid-row:2"><h4 class="big">2,140 photos</h4><p>uploaded this week by your team.</p><a class="go" href="#albums">View uploads <span>›</span></a></div>` },
-  { c: '7', r: '3', html: `<div class="tile txt black" style="grid-column:7;grid-row:3"><p>Next shoot</p><h4>Haldi · Thu 10:00</h4></div>` },
-  { c: '8', r: '1', img: 'bride-blue' },
-  { c: '8', r: '2', img: 'pheras' },
-  { c: '8', r: '3', img: 'decor', hideM: true },
-  { c: '9', r: '1', img: 'bride-veil' },
-  { c: '9', r: '2', img: 'lehenga', hideM: true },
-  { c: '9', r: '3', html: `<button class="tile txt brand" data-action="new-wedding" style="grid-column:9;grid-row:3;text-align:left"><p>Booked a couple?</p><h4>+ New wedding</h4></button>` },
+  { c: '2', r: '1', html: `<div class="tile txt" style="grid-column:2;grid-row:1"><h4>Payments due</h4><p>₹1,85,000 from 3 couples. Next one on 10 Dec.</p><a class="go" href="#weddings" data-view="clients">View <span>›</span></a></div>` },
+  { c: '2', r: '2', html: `<div class="tile txt dark" style="grid-column:2;grid-row:2"><h4 class="big">2,140 photos</h4><p>uploaded this week by your team.</p><a class="go" href="#albums">View uploads <span>›</span></a></div>` },
+  { c: '3 / 5', r: '1 / 3', img: 'couple', tag: 'Ananya & Rohan' },
+  { c: '5', r: '1', img: 'mehndi-pair', tag: 'Mehndi' },
+  { c: '5', r: '2', html: `<div class="tile txt black" style="grid-column:5;grid-row:2"><p>Next shoot</p><h4>Haldi · Thu 10:00</h4></div>` },
+  { c: '6', r: '1', img: 'bride-veil' },
+  { c: '6', r: '2', html: `<button class="tile txt brand" data-action="new-wedding" style="grid-column:6;grid-row:2;text-align:left"><p>Booked a couple?</p><h4>+ New wedding</h4></button>` },
 ];
 $('#mosaic').innerHTML = mosaic
   .map((m) =>
