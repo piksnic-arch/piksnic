@@ -999,7 +999,7 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 .wl-eye .pk-name{margin-left:.12em}
 
 /* Landing: compact testimonials strip */
-.lx-trust{max-width:1180px;margin:72px auto 0;text-align:left}
+.lx-trust{max-width:1180px;margin:100px auto 0;text-align:left}
 .lx-trust-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:24px}
 .lx-trust-head .lx-eye{margin-bottom:12px}
 .lx-paper .lx-trust h2{margin:0;font-size:clamp(24px,2.6vw,32px);line-height:1.1}

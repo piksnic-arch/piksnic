@@ -82,14 +82,6 @@ export function landing(app, session) {
       ${cell('chip', 'AI powered', 'Smart face matching and organising do the slow work for you, so you spend your time shooting, not sorting.')}
     </div>
 
-    <div class="lx-trust">
-      <div class="lx-trust-head">
-        <div><p class="lx-eye"><i></i>Loved by photographers</p><h2>Trusted by 5K+ users</h2></div>
-        <div class="lx-proof"><div class="lx-stack">${REVIEWS.map((r) => `<span class="lx-av ${r.c}">${r.i}</span>`).join('')}</div><span class="lx-stars">★★★★★</span><small><b>4.9</b> average rating</small></div>
-      </div>
-      <div class="lx-rail"><div class="lx-track">${[0, 1].map((k) => REVIEWS.map((r) => `<article class="lx-rev"${k ? ' aria-hidden="true"' : ''}><p>“${r.q}”</p><div class="lx-who"><span class="lx-av ${r.c}">${r.i}</span><div><b>${r.n}</b><span>${r.w}</span></div><span class="lx-stars">${'★'.repeat(r.s)}${'☆'.repeat(5 - r.s)}</span></div></article>`).join('')).join('')}</div></div>
-    </div>
-
     <div class="lx-pricing" id="pricing">
       <p class="lx-eye"><i></i>Pricing</p>
       <h2>Simple pricing in rupees.</h2>
@@ -99,6 +91,14 @@ export function landing(app, session) {
         ${plan('Pro', '₹12,990', '/year', '5,00,000 photos, team logins, your own branding.')}
       </div>
       <a class="lx-btn light" href="/signup" data-link>Get started free</a>
+    </div>
+
+    <div class="lx-trust">
+      <div class="lx-trust-head">
+        <div><p class="lx-eye"><i></i>Loved by photographers</p><h2>Trusted by 5K+ users</h2></div>
+        <div class="lx-proof"><div class="lx-stack">${REVIEWS.map((r) => `<span class="lx-av ${r.c}">${r.i}</span>`).join('')}</div><span class="lx-stars">★★★★★</span><small><b>4.9</b> average rating</small></div>
+      </div>
+      <div class="lx-rail"><div class="lx-track">${[0, 1].map((k) => REVIEWS.map((r) => `<article class="lx-rev"${k ? ' aria-hidden="true"' : ''}><p>“${r.q}”</p><div class="lx-who"><span class="lx-av ${r.c}">${r.i}</span><div><b>${r.n}</b><span>${r.w}</span></div><span class="lx-stars">${'★'.repeat(r.s)}${'☆'.repeat(5 - r.s)}</span></div></article>`).join('')).join('')}</div></div>
     </div>
 
     <footer class="lx-foot">
