@@ -84,7 +84,6 @@ function newWedding(after = 'functions') {
       ${field('City', 'city', { placeholder: 'Udaipur' })}
       ${field('First day', 'start_date', { type: 'date' })}
       ${field('Last day', 'end_date', { type: 'date' })}
-      ${field("Client's email", 'client_email', { type: 'email' })}
     </div>
     <p class="label">Functions to shoot</p>
     <div class="chips">${FUNCTIONS.map((f) => `<label class="chip"><input type="checkbox" name="fn_${f}" ${['Haldi', 'Mehndi', 'Wedding'].includes(f) ? 'checked' : ''} /><span>${f}</span></label>`).join('')}</div>
@@ -463,7 +462,7 @@ async function weddingsView(view) {
 }
 
 // ---------- One wedding ----------
-const TABS = [['overview', 'Overview'], ['functions', 'Functions & crew'], ['photos', 'Photos'], ['tasks', 'Tasks'], ['payments', 'Payments'], ['guests', 'Guests']];
+const TABS = [['overview', 'Overview'], ['functions', 'Functions & crew'], ['photos', 'Photos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['payments', 'Payments'], ['guests', 'Guests']];
 
 async function weddingView(view, id, tab) {
   const d = await api('/weddings/' + id);
@@ -479,7 +478,7 @@ async function weddingView(view, id, tab) {
   view.querySelector('[data-edit]').onclick = () => editWedding(w);
   view.querySelector('.status-sel').onchange = async (e) => { await api('/weddings/' + id, { method: 'PATCH', body: { status: e.target.value } }); toast('Status updated'); };
   const el = view.querySelector('#tab');
-  const fn = { overview: overviewTab, functions: functionsTab, photos: photosTab, tasks: tasksTab, payments: paymentsTab, guests: guestsTab }[tab] || overviewTab;
+  const fn = { overview: overviewTab, functions: functionsTab, photos: photosTab, gallery: galleryTab, tasks: tasksTab, payments: paymentsTab, guests: guestsTab }[tab] || overviewTab;
   await fn(el, d);
 }
 
@@ -670,6 +669,72 @@ async function photosTab(el, d) {
     upload(files);
   });
   draw();
+}
+
+// ---------- Gallery: what the couple, guests and anyone with the link see ----------
+const GSTYLES = [['ivory', 'Ivory', '#f8f6f1', '#24211d'], ['sand', 'Sand', '#ece4d6', '#2e2922'], ['noir', 'Noir', '#121110', '#f1ede6']];
+async function galleryTab(el, d) {
+  const w = d.wedding;
+  const link = `${location.origin}/p/${w.gallery_token}`;
+  let cover = w.cover_photo_id || d.photos[0]?.id || null, style = w.gallery_style || 'ivory', focus = w.gallery_focus ?? 50;
+  el.innerHTML = `
+  <div class="gs">
+    <form class="gs-form" novalidate>
+      <label class="switch"><input type="checkbox" name="gallery_on" ${w.gallery_on ? 'checked' : ''} /><i></i><span><b>Share this gallery</b><small>Anyone with the link can see all photos. Turn off to hide it again.</small></span></label>
+      <div class="gs-link ${w.gallery_on ? '' : 'off'}"><input readonly value="${esc(link)}" aria-label="Gallery link" />
+        <button type="button" class="btn sm ghost" data-copy>Copy</button>
+        <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your wedding photos from ${session.studio?.name || 'us'} are ready: ${link}`))}">WhatsApp</a></div>
+      ${field('Gallery name', 'gallery_title', { value: w.gallery_title || '', placeholder: w.couple })}
+      ${field('Line under the name', 'gallery_subtitle', { value: w.gallery_subtitle || '', placeholder: fmtRange(w.start_date, w.end_date) || 'December 3rd, 2026' })}
+      <p class="label">Look</p>
+      <div class="gs-styles">${GSTYLES.map(([k, l, bg, ink]) => `<button type="button" data-style="${k}" class="${k === style ? 'on' : ''}" style="--bg:${bg};--ink:${ink}"><i>Aa</i>${l}</button>`).join('')}</div>
+      <p class="label">Banner photo</p>
+      ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as banner"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
+        <label class="field"><span>Banner position (move the photo up or down)</span><input type="range" name="gallery_focus" min="0" max="100" value="${focus}" /></label>`
+        : '<p class="muted small">Upload photos in the Photos tab first, then choose the banner here.</p>'}
+      <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
+      <p class="form-error" role="alert"></p>
+      <div class="btns"><button class="btn dark" type="submit">Save gallery</button><a class="btn ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">${w.gallery_on ? 'Open gallery' : 'Preview'}</a></div>
+    </form>
+    <div class="gs-prev-wrap"><p class="label">Preview</p>
+      <div class="gs-prev" aria-hidden="true">
+        <div class="gp-hero">${cover ? `<img src="${photoSrc({ id: cover }, 'thumb')}" alt="" />` : ''}<div class="gp-frame"></div>
+          <div class="gp-text"><b></b><small></small><span>View gallery</span></div></div>
+        <div class="gp-bar"><b></b><span>Favourites · Download · Share · Slideshow</span></div>
+        <div class="gp-grid">${d.photos.slice(0, 8).map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" />`).join('') || '<i></i><i></i><i></i><i></i>'}</div>
+      </div></div>
+  </div>`;
+  const f = el.querySelector('form'), prev = el.querySelector('.gs-prev');
+  const sync = () => {
+    const [, , bg, ink] = GSTYLES.find(([k]) => k === style);
+    prev.style.setProperty('--bg', bg); prev.style.setProperty('--ink', ink);
+    const t = f.gallery_title.value.trim() || w.couple;
+    prev.querySelector('.gp-text b').textContent = t; prev.querySelector('.gp-bar b').textContent = t;
+    prev.querySelector('.gp-text small').textContent = f.gallery_subtitle.value.trim() || fmtRange(w.start_date, w.end_date);
+    const im = prev.querySelector('.gp-hero img');
+    if (im) { im.src = photoSrc({ id: cover }, 'thumb'); im.style.objectPosition = `50% ${f.gallery_focus?.value ?? 50}%`; }
+    el.querySelector('.gs-link').classList.toggle('off', !f.gallery_on.checked);
+  };
+  f.addEventListener('input', sync);
+  el.querySelectorAll('[data-style]').forEach((b) => (b.onclick = () => { style = b.dataset.style; el.querySelectorAll('[data-style]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
+  el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
+  el.querySelector('[data-copy]').onclick = () => copyText(link);
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = f.querySelector('.form-error'), btn = f.querySelector('[type=submit]');
+    err.textContent = ''; btn.disabled = true;
+    try {
+      await api('/weddings/' + w.id, { method: 'PATCH', body: {
+        gallery_on: f.gallery_on.checked, gallery_download: f.gallery_download.checked, gallery_title: f.gallery_title.value,
+        gallery_subtitle: f.gallery_subtitle.value, gallery_style: style, gallery_focus: f.gallery_focus ? +f.gallery_focus.value : 50,
+        ...(cover ? { cover_photo_id: cover } : {}),
+      } });
+      Object.assign(w, { gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, gallery_style: style, cover_photo_id: cover });
+      toast(f.gallery_on.checked ? 'Gallery saved and shared' : 'Gallery saved');
+      el.querySelector('.btns a').textContent = f.gallery_on.checked ? 'Open gallery' : 'Preview';
+    } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }
+  });
+  sync();
 }
 
 async function tasksTab(el, d) {

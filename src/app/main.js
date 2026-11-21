@@ -5,6 +5,7 @@ import { loginPage, signupPage, invitePage } from './pages/auth.js';
 import { studioPage } from './pages/studio.js';
 import { couplePage } from './pages/couple.js';
 import { guestPage } from './pages/guest.js';
+import { galleryPage } from './pages/gallery-page.js';
 
 const app = document.getElementById('app');
 export const session = { user: null, studio: null, loaded: false };
@@ -47,6 +48,7 @@ export async function render() {
   if (path === '/signup') return user ? go(homeFor(user), { replace: true }) : signupPage(app);
   if (parts[0] === 'invite' && parts[1]) return invitePage(app, parts[1]);
   if (parts[0] === 'g' && parts[1]) return guestPage(app, parts[1].toUpperCase());
+  if (parts[0] === 'p' && parts[1]) return galleryPage(app, parts[1].toLowerCase());
 
   if (parts[0] === 'studio') {
     if (!user) return go('/login?next=' + encodeURIComponent(path), { replace: true });

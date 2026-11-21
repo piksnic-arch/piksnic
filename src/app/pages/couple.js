@@ -95,7 +95,7 @@ function photosTab(el, d) {
   el.innerHTML = `
   <div class="head-row"><div><h2 class="h2">Your photos</h2>
     <p class="muted">${locked ? `You sent ${count()} favourites to ${esc(d.studio.name)} on ${fmtDate(w.picks_submitted_at.slice(0, 10))}. They are making your album.` : 'Tap the heart on the photos you want in your album, then send your picks.'}</p></div>
-    <div class="btns">${d.photos.length ? '<button class="btn sm ghost" data-dlall>Download all</button>' : ''}${locked ? '' : `<button class="btn dark" data-submit ${count() ? '' : 'disabled'}>Send <span class="pc">${count()}</span> picks</button>`}</div></div>
+    <div class="btns">${w.gallery_on && d.photos.length ? `<a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open your gallery</a>` : ''}${d.photos.length ? '<button class="btn sm ghost" data-dlall>Download all</button>' : ''}${locked ? '' : `<button class="btn dark" data-submit ${count() ? '' : 'disabled'}>Send <span class="pc">${count()}</span> picks</button>`}</div></div>
   <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button><button class="chip-btn" data-f="picked">Favourites <span class="pc">${count()}</span></button>
     ${d.events.filter((e) => d.photos.some((p) => p.event_id === e.id)).map((e) => `<button class="chip-btn" data-f="${e.id}">${esc(e.name)}</button>`).join('')}</div>
   <div id="grid"></div>`;

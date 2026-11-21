@@ -141,9 +141,9 @@ async function demo(env) {
   ];
   for (const w of weddings) {
     const row = await db.prepare(
-      `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, package_amount, status, invite_token, guest_code)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-    ).bind(s.id, w.couple, w.city, w.venue, day(w.start), day(w.end), w.client, w.amount, w.status, randomHex(16), randomCode()).first();
+      `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, package_amount, status, invite_token, guest_code, gallery_token)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+    ).bind(s.id, w.couple, w.city, w.venue, day(w.start), day(w.end), w.client, w.amount, w.status, randomHex(16), randomCode(), randomHex(12)).first();
     const stmts = [];
     for (const [i, [n, d, t]] of w.fns.entries()) {
       const e = await db.prepare('INSERT INTO events (wedding_id, name, date, time, venue) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(row.id, n, day(d), t, w.venue).first();
@@ -380,10 +380,10 @@ async function createWedding(req, env, user) {
   let code = randomCode();
   for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM weddings WHERE guest_code = ?').bind(code).first()); i++) code = randomCode();
   const w = await env.DB.prepare(
-    `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, client_phone, client_email, package_amount, invite_token, guest_code)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+    `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, client_phone, client_email, package_amount, invite_token, guest_code, gallery_token)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
   ).bind(user.studio_id, couple, str(b.city, 60), str(b.venue, 120), str(b.start_date, 10), str(b.end_date, 10),
-    str(b.client_name, 80), str(b.client_phone, 20), str(b.client_email, 120).toLowerCase(), int(b.package_amount), randomHex(16), code).first();
+    str(b.client_name, 80), str(b.client_phone, 20), str(b.client_email, 120).toLowerCase(), int(b.package_amount), randomHex(16), code, randomHex(12)).first();
   const fns = Array.isArray(b.functions) ? b.functions.map((f) => str(f, 40)).filter(Boolean).slice(0, 12) : [];
   if (fns.length) {
     await env.DB.batch(fns.map((f) => env.DB.prepare('INSERT INTO events (wedding_id, name, date, venue) VALUES (?, ?, ?, ?)').bind(w.id, f, str(b.start_date, 10), str(b.venue, 120))));
@@ -419,7 +419,16 @@ async function updateWedding(req, env, user, id) {
   const sets = [], vals = [];
   for (const f of WEDDING_FIELDS) if (f in b) { sets.push(`${f} = ?`); vals.push(str(b[f], 120)); }
   if ('package_amount' in b) { sets.push('package_amount = ?'); vals.push(int(b.package_amount)); }
-  if ('cover_photo_id' in b) { sets.push('cover_photo_id = ?'); vals.push(int(b.cover_photo_id) || null); }
+  if ('cover_photo_id' in b) {
+    const cid = int(b.cover_photo_id) || null;
+    if (cid) need(await env.DB.prepare('SELECT 1 FROM photos WHERE id = ? AND wedding_id = ?').bind(cid, id).first(), 404, 'Photo not found');
+    sets.push('cover_photo_id = ?'); vals.push(cid);
+  }
+  if ('gallery_title' in b) { sets.push('gallery_title = ?'); vals.push(str(b.gallery_title, 80)); }
+  if ('gallery_subtitle' in b) { sets.push('gallery_subtitle = ?'); vals.push(str(b.gallery_subtitle, 80)); }
+  if ('gallery_style' in b) { sets.push('gallery_style = ?'); vals.push(['ivory', 'sand', 'noir'].includes(b.gallery_style) ? b.gallery_style : 'ivory'); }
+  if ('gallery_focus' in b) { sets.push('gallery_focus = ?'); vals.push(Math.max(0, Math.min(100, int(b.gallery_focus)))); }
+  for (const k of ['gallery_on', 'gallery_download']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
   if (sets.length) await env.DB.prepare(`UPDATE weddings SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
   return json({ ok: true });
 }
@@ -616,6 +625,12 @@ async function servePhoto(req, env, user, id, kind, url) {
   let allowed = false;
   if (user?.role === 'photographer') allowed = !!(await env.DB.prepare('SELECT 1 FROM weddings WHERE id = ? AND studio_id = ?').bind(p.wedding_id, user.studio_id).first());
   else if (user?.role === 'client') allowed = !!(await env.DB.prepare('SELECT 1 FROM weddings WHERE id = ? AND client_user_id = ?').bind(p.wedding_id, user.id).first());
+  const gk = url.searchParams.get('gk');
+  let viaGallery = false;
+  if (!allowed && gk) {
+    const g = await env.DB.prepare('SELECT gallery_on, gallery_download FROM weddings WHERE id = ? AND gallery_token = ?').bind(p.wedding_id, gk).first();
+    if (g?.gallery_on) { allowed = true; viaGallery = true; if (url.searchParams.get('download')) need(g.gallery_download, 403, 'Downloads are turned off for this gallery'); }
+  }
   const gt = url.searchParams.get('gt');
   if (!allowed && gt) {
     allowed = !!(await env.DB.prepare(
@@ -626,12 +641,33 @@ async function servePhoto(req, env, user, id, kind, url) {
   const b = await env.DB.prepare('SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = ?').bind(id, kind).first();
   need(b, 404, 'Not found');
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' };
-  if (url.searchParams.get('download') && !(user?.role === 'photographer' || user?.role === 'client')) {
+  if (url.searchParams.get('download') && !viaGallery && !(user?.role === 'photographer' || user?.role === 'client')) {
     const st = await env.DB.prepare('SELECT s.guest_download FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.id = ?').bind(p.wedding_id).first();
     need(st.guest_download, 403, 'The studio has turned off downloads');
   }
   if (url.searchParams.get('download')) headers['content-disposition'] = `attachment; filename="photo-${id}.jpg"`;
   return new Response(toBytes(b.data), { headers });
+}
+
+// ---------- shareable gallery (/p/<token>) ----------
+async function galleryView(env, user, token) {
+  need(/^[a-f0-9]{24}$/.test(token), 404, 'Gallery not found');
+  const w = await env.DB.prepare(
+    `SELECT w.*, s.name AS studio, s.website AS studio_website, s.phone AS studio_phone FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.gallery_token = ?`
+  ).bind(token).first();
+  need(w, 404, 'Gallery not found');
+  const owner = user?.role === 'photographer' && user.studio_id === w.studio_id;
+  const couple = user?.role === 'client' && user.id === w.client_user_id;
+  need(w.gallery_on || owner || couple, 404, 'This gallery is not shared yet');
+  const { results: photos } = await env.DB.prepare('SELECT id, event_id, width, height FROM photos WHERE wedding_id = ? ORDER BY event_id IS NULL, id').bind(w.id).all();
+  const { results: events } = await env.DB.prepare('SELECT id, name, date FROM events WHERE wedding_id = ? ORDER BY date, time, id').bind(w.id).all();
+  const used = new Set(photos.map((p) => p.event_id));
+  return json({
+    title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
+    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, download: !!w.gallery_download,
+    cover_id: w.cover_photo_id || photos[0]?.id || null, shared: !!w.gallery_on, preview: !w.gallery_on,
+    sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,
+  });
 }
 
 // ---------- couple (client) ----------
@@ -682,7 +718,7 @@ async function reopenPicks(env, user, wid) {
 // ---------- guests ----------
 async function weddingByCode(env, code) {
   const w = await env.DB.prepare(
-    `SELECT w.id, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download,
+    `SELECT w.id, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
       (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count
      FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.guest_code = ?`
   ).bind(String(code).toUpperCase()).first();
@@ -810,6 +846,7 @@ async function api(req, env, url) {
   if ((r = p.match(/^\/photos\/(\d+)$/)) && m === 'DELETE') return deletePhoto(env, user, +r[1]);
   if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, user, +r[1], r[2], url);
 
+  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, user, r[1]);
   if (p === '/client' && m === 'GET') return clientHome(env, user);
   if ((r = p.match(/^\/picks\/(\d+)$/)) && m === 'POST') return togglePick(req, env, user, +r[1]);
   if (p === '/client/picks/submit' && m === 'POST') return submitPicks(env, user);
