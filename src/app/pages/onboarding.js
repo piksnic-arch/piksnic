@@ -27,7 +27,7 @@ export function signupFlow(app) {
   if (as === 'guest') return guestStep(app);
   frame(app, `
     ${dots(1, 3)}
-    <p class="ob-eye">Welcome to piksnic</p>
+    <p class="ob-eye">Welcome to <span class="pk-name">piksnic</span></p>
     <h1 class="ob-h">Who are you?</h1>
     <p class="ob-sub">We'll set things up for you. It takes a minute.</p>
     <div class="ob-roles">
@@ -37,9 +37,15 @@ export function signupFlow(app) {
     </div>
     <p class="ob-alt">Already have an account? <a href="/login" data-link>Log in</a></p>`);
   app.querySelectorAll('[data-role]').forEach((b) => (b.onclick = () => {
-    history.replaceState(null, '', '/signup?as=' + b.dataset.role);
+    history.pushState({ ob: 1 }, '', '/signup?as=' + b.dataset.role);
     b.dataset.role === 'guest' ? guestStep(app) : roleForm(app, b.dataset.role);
   }));
+}
+
+// Back to "Who are you?": use the browser history when we came from it, otherwise go there directly.
+function toPicker(app) {
+  if (history.state?.ob) history.back();
+  else { history.replaceState(null, '', '/signup'); signupFlow(app); }
 }
 
 function roleForm(app, role) {
@@ -88,7 +94,7 @@ function roleForm(app, role) {
     err.textContent = '';
     steps[i].querySelector('input')?.focus({ preventScroll: true });
   };
-  app.querySelector('[data-back]').onclick = () => (at ? show(0) : (history.replaceState(null, '', '/signup'), signupFlow(app)));
+  app.querySelector('[data-back]').onclick = () => (at ? show(0) : toPicker(app));
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
@@ -100,8 +106,11 @@ function roleForm(app, role) {
     try {
       await api('/signup', { method: 'POST', body: Object.fromEntries(new FormData(f)) });
       await loadSession();
-      await welcome(f.name.value.trim());
+      const w = welcome(f.name.value.trim());
+      await w.shown;
+      // The dashboard is built underneath the welcome, then the welcome dissolves away to reveal it.
       go(photo ? '/studio' : '/couple', { replace: true });
+      await w.reveal();
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = photo ? 'Create my studio' : 'Create my account';
       if (/already exists/.test(ex.message)) err.innerHTML = `${esc(ex.message.replace(' Please log in.', ''))} <a href="/login" data-link>Log in</a>`;
@@ -131,7 +140,7 @@ function guestStep(app) {
       <p class="form-error" role="alert"></p>
       <button class="btn dark lg full" type="submit">Open my photos</button>
     </form>`);
-  app.querySelector('[data-back]').onclick = () => { history.replaceState(null, '', '/signup'); signupFlow(app); };
+  app.querySelector('[data-back]').onclick = () => toPicker(app);
   const f = app.querySelector('form'), err = f.querySelector('.form-error');
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -172,26 +181,37 @@ export function clientWaiting(app, profile) {
   });
 }
 
-// Full-screen welcome after sign up: small "Welcome to piksnic", then the name, large. Tap or any key skips.
+// Full-screen welcome after sign up: small "Welcome to piksnic", then the name, large.
+// shown: resolves once the greeting has played (tap or any key skips ahead).
+// reveal(): waits until the page underneath has content, then slowly fades + unblurs the welcome away.
 function welcome(name) {
-  return new Promise((done) => {
-    const first = name.split(/\s+/)[0] || name;
-    const el = document.createElement('div');
-    el.className = 'wl';
-    el.setAttribute('role', 'status');
-    el.innerHTML = `<div class="wl-in"><p class="wl-eye">Welcome to piksnic</p>
-      <h1 class="wl-name" aria-label="${esc(first)}">${[...first].map((c, i) => `<span style="--i:${i}">${esc(c)}</span>`).join('')}</h1>
-      <i class="wl-line"></i></div>`;
-    document.body.append(el);
-    let ended = false;
-    const end = () => {
-      if (ended) return; ended = true;
-      el.classList.add('out');
-      setTimeout(() => { done(); setTimeout(() => el.remove(), 700); }, 450);
-    };
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const t = setTimeout(end, reduced ? 1600 : 3600);
-    const skip = () => { clearTimeout(t); removeEventListener('keydown', skip); end(); };
-    el.addEventListener('click', skip); addEventListener('keydown', skip);
+  const first = name.split(/\s+/)[0] || name;
+  const el = document.createElement('div');
+  el.className = 'wl';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="wl-in"><p class="wl-eye">Welcome to <span class="pk-name">piksnic</span></p>
+    <h1 class="wl-name" aria-label="${esc(first)}">${[...first].map((c, i) => `<span style="--i:${i}">${esc(c)}</span>`).join('')}</h1>
+    <i class="wl-line"></i></div>`;
+  document.body.append(el);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let skip;
+  const shown = new Promise((res) => {
+    const t = setTimeout(res, reduced ? 1400 : 3300);
+    skip = () => { clearTimeout(t); res(); };
+    el.addEventListener('click', skip, { once: true });
+    addEventListener('keydown', skip, { once: true });
   });
+  const ready = () => {
+    const v = document.querySelector('#view, #ctab, .ob-card, .gal-grid');
+    return v && !/^\s*(Loading|Opening)…?\s*$/.test(v.textContent) && v.textContent.trim().length > 0;
+  };
+  const reveal = async () => {
+    removeEventListener('keydown', skip);
+    for (let n = 0; n < 40 && !ready(); n++) await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    el.classList.add('out');
+    await new Promise((r) => setTimeout(r, reduced ? 300 : 1500));
+    el.remove();
+  };
+  return { shown, reveal };
 }

@@ -40,7 +40,7 @@ export function loginPage(app) {
       <p class="form-error" role="alert"></p>
       <button class="btn dark lg full" type="submit">Log in</button>
     </form>
-    <p class="switch">New to piksnic? <a href="/signup" data-link>Create an account</a></p>
+    <p class="switch">New to <span class="pk-name">piksnic</span>? <a href="/signup" data-link>Create an account</a></p>
     <p class="switch">Wedding guest? <a href="/find" data-link>Find your photos</a></p>`);
   const next = new URLSearchParams(location.search).get('next');
   wire(app, '/login', (r) => go(next && next.startsWith('/') ? next : r.role === 'client' ? '/couple' : '/studio', { replace: true }));

@@ -58,11 +58,11 @@ export function landing(app, session) {
   <section class="lx-paper" id="features">
     <p class="lx-eye"><i></i>Everything in one place</p>
     <h2>One platform. Every shoot, delivered.</h2>
-    <p class="lx-sub">Weddings, portraits, events, families and brands. Upload once, and piksnic stores, organises,
+    <p class="lx-sub">Weddings, portraits, events, families and brands. Upload once, and <span class="pk-name">piksnic</span> stores, organises,
       shares and finds every photo for you, your clients and their guests.</p>
     <div class="lx-grid">
       ${cell('cloud', 'Cloud photo storage', 'Every shoot safely stored online in full quality. Upload from anywhere, find any photo in seconds.')}
-      ${cell('ai', 'AI face recognition', 'piksnic recognises faces in every photo automatically, so guests find themselves with one selfie.')}
+      ${cell('ai', 'AI face recognition', '<span class="pk-name">piksnic</span> recognises faces in every photo automatically, so guests find themselves with one selfie.')}
       ${cell('gallery', 'Beautiful galleries', 'Elegant client galleries with your studio name. Choose the cover, fonts, colours and layout.')}
       ${cell('share', 'Photo sharing', 'Share by private link, WhatsApp or a QR code at the venue. Clients and guests download in one tap.')}
       ${cell('cal', 'Event management', 'Every project with its dates, client, tasks, editing progress and calendar, in one view.')}
@@ -81,7 +81,7 @@ export function landing(app, session) {
     </div>
 
     <footer class="lx-foot">
-      <span>© ${new Date().getFullYear()} piksnic</span>
+      <span>© ${new Date().getFullYear()} <span class="pk-name">piksnic</span></span>
       <a href="/find" data-link>Guest? Find your photos</a>
       <a href="/login" data-link>Log in</a>
       <span>Photo: Wikimedia Commons (CC0)</span>

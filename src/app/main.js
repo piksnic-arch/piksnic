@@ -34,6 +34,7 @@ const homeFor = (user) => (user?.role === 'photographer' ? '/studio' : user?.rol
 let renderId = 0;
 export async function render() {
   const id = ++renderId;
+  lastPage = location.pathname + location.search;
   if (!session.loaded) await loadSession();
   if (id !== renderId) return;
   const path = location.pathname.replace(/\/+$/, '') || '/';
@@ -71,5 +72,11 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   go(a.getAttribute('href'));
 });
-window.addEventListener('popstate', render);
+// Back/forward: re-render only when the page changes (not for #section jumps on the same page).
+let lastPage = location.pathname + location.search;
+window.addEventListener('popstate', () => {
+  const page = location.pathname + location.search;
+  if (page === lastPage && location.hash) return;
+  render();
+});
 render();
