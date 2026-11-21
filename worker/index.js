@@ -1,0 +1,738 @@
+// Server code for the studio app (Cloudflare Worker + D1).
+// Photographers and couples have accounts; guests use a wedding code plus a private guest token.
+
+const SESSION_DAYS = 30;
+const MATCH_THRESHOLD = 0.45; // face distance; lower is stricter (same person ~0.1–0.4, lookalikes ~0.5)
+const MAX_FULL_BYTES = 1_900_000;
+
+// ---------- helpers ----------
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...headers } });
+const fail = (status, error) => json({ error }, status);
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const need = (cond, status, msg) => { if (!cond) throw new HttpError(status, msg); };
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const randomHex = (n = 32) => hex(crypto.getRandomValues(new Uint8Array(n)));
+const sha256 = async (s) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const randomCode = (len = 6) => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const b = crypto.getRandomValues(new Uint8Array(len));
+  return [...b].map((x) => chars[x % chars.length]).join('');
+};
+
+async function hashPassword(password, saltHex) {
+  const salt = saltHex ? Uint8Array.from(saltHex.match(/../g).map((h) => parseInt(h, 16))) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100000 }, key, 256);
+  return { hash: hex(bits), salt: hex(salt) };
+}
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+function cookie(req, name) {
+  const c = req.headers.get('cookie') || '';
+  const m = c.match(new RegExp('(?:^|; )' + name + '=([^;]+)'));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+function sessionCookie(token, maxAge) {
+  return `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+async function body(req) {
+  try { return await req.json(); } catch { throw new HttpError(400, 'Invalid request'); }
+}
+const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
+const int = (v) => { const n = parseInt(String(v ?? '').replace(/[^\d-]/g, ''), 10); return Number.isFinite(n) ? n : 0; };
+const isEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+function toBytes(v) {
+  if (v instanceof ArrayBuffer) return new Uint8Array(v);
+  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  return Uint8Array.from(v || []);
+}
+function b64ToDescriptor(b64) {
+  const bin = atob(String(b64 || ''));
+  need(bin.length === 512, 400, 'Invalid face data');
+  const u = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function asFloats(blob) {
+  const b = toBytes(blob);
+  return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+}
+function distance(a, b) {
+  let s = 0;
+  for (let i = 0; i < 128; i++) { const d = a[i] - b[i]; s += d * d; }
+  return Math.sqrt(s);
+}
+
+// ---------- auth ----------
+async function currentUser(req, env) {
+  const token = cookie(req, 'sid');
+  if (!token) return null;
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.email, u.name, u.phone, u.role, u.studio_id FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > datetime('now')`
+  ).bind(await sha256(token)).first();
+  return row || null;
+}
+async function startSession(env, userId) {
+  const token = randomHex(32);
+  const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString().replace('T', ' ').slice(0, 19);
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), userId, expires).run();
+  return sessionCookie(token, SESSION_DAYS * 86400);
+}
+
+async function signup(req, env) {
+  const b = await body(req);
+  const name = str(b.name, 80), studio = str(b.studio, 80), email = str(b.email, 120).toLowerCase(), phone = str(b.phone, 20);
+  const password = String(b.password || '');
+  need(name && studio, 400, 'Please enter your name and studio name');
+  need(isEmail(email), 400, 'Please enter a valid email');
+  need(password.length >= 8, 400, 'Password must be at least 8 characters');
+  const exists = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+  need(!exists, 409, 'An account with this email already exists. Please log in.');
+  const s = await env.DB.prepare('INSERT INTO studios (name, phone) VALUES (?, ?) RETURNING id').bind(studio, phone).first();
+  const { hash, salt } = await hashPassword(password);
+  const u = await env.DB.prepare(
+    "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, ?, ?, 'photographer', ?, ?, ?) RETURNING id"
+  ).bind(email, name, phone, s.id, hash, salt).first();
+  return json({ ok: true, role: 'photographer' }, 201, { 'set-cookie': await startSession(env, u.id) });
+}
+
+async function login(req, env) {
+  const b = await body(req);
+  const email = str(b.email, 120).toLowerCase();
+  const u = await env.DB.prepare('SELECT id, role, password_hash, salt FROM users WHERE email = ?').bind(email).first();
+  const { hash } = await hashPassword(String(b.password || ''), u ? u.salt : '00'.repeat(16));
+  need(u && safeEqual(hash, u.password_hash), 401, 'Email or password is incorrect');
+  return json({ ok: true, role: u.role }, 200, { 'set-cookie': await startSession(env, u.id) });
+}
+
+// A fresh photographer account filled with sample weddings, so anyone can try the app in one click.
+async function demo(env) {
+  const db = env.DB;
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const s = await db.prepare("INSERT INTO studios (name, phone, upi_id) VALUES ('Demo Studio', '9800000000', 'demostudio@upi') RETURNING id").first();
+  const { hash, salt } = await hashPassword(randomHex(16));
+  const u = await db.prepare(
+    "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, 'Vivek', '', 'photographer', ?, ?, ?) RETURNING id"
+  ).bind(`demo-${randomHex(6)}@demo.local`, s.id, hash, salt).first();
+  const crewNames = [['Arjun Kapoor', 'Photographer'], ['Neha Mehta', 'Cinematographer'], ['Rahul Singh', 'Photographer'], ['Pooja Shah', 'Editor']];
+  const crew = [];
+  for (const [n, r] of crewNames) crew.push((await db.prepare('INSERT INTO crew (studio_id, name, role) VALUES (?, ?, ?) RETURNING id').bind(s.id, n, r).first()).id);
+  const weddings = [
+    { couple: 'Ananya & Rohan', city: 'Udaipur', venue: 'Leela Palace', start: 3, end: 6, client: 'Ananya Sharma', amount: 350000, status: 'booked',
+      fns: [['Haldi', 3, '10:00'], ['Mehndi', 4, '16:00'], ['Sangeet', 4, '20:00'], ['Wedding', 5, '19:00'], ['Reception', 6, '20:00']],
+      pays: [['Advance', 100000, -20, true], ['Before wedding', 150000, 2, false], ['On album delivery', 100000, 40, false]] },
+    { couple: 'Meera & Arjun', city: 'Jaipur', venue: 'Rambagh Palace', start: -12, end: -10, client: 'Meera Joshi', amount: 280000, status: 'shot',
+      fns: [['Mehndi', -12, '15:00'], ['Wedding', -11, '18:00'], ['Reception', -10, '20:00']],
+      pays: [['Advance', 80000, -60, true], ['Before wedding', 120000, -13, true], ['On album delivery', 80000, 9, false]] },
+    { couple: 'Priya & Kabir', city: 'Mumbai', venue: 'Taj Lands End', start: 18, end: 19, client: 'Priya Nair', amount: 220000, status: 'booked',
+      fns: [['Sangeet', 18, '19:00'], ['Wedding', 19, '11:00']],
+      pays: [['Advance', 60000, -5, false], ['Before wedding', 160000, 16, false]] },
+  ];
+  for (const w of weddings) {
+    const row = await db.prepare(
+      `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, package_amount, status, invite_token, guest_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+    ).bind(s.id, w.couple, w.city, w.venue, day(w.start), day(w.end), w.client, w.amount, w.status, randomHex(16), randomCode()).first();
+    const stmts = [];
+    for (const [i, [n, d, t]] of w.fns.entries()) {
+      const e = await db.prepare('INSERT INTO events (wedding_id, name, date, time, venue) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(row.id, n, day(d), t, w.venue).first();
+      stmts.push(db.prepare('INSERT INTO event_crew (event_id, crew_id) VALUES (?, ?)').bind(e.id, crew[i % 3]));
+      stmts.push(db.prepare('INSERT INTO event_crew (event_id, crew_id) VALUES (?, ?)').bind(e.id, crew[(i + 1) % 3]));
+    }
+    for (const [l, a, d, paid] of w.pays) {
+      stmts.push(db.prepare(`INSERT INTO payments (wedding_id, label, amount, due_date, paid_at) VALUES (?, ?, ?, ?, ${paid ? "datetime('now')" : 'NULL'})`).bind(row.id, l, a, day(d)));
+    }
+    if (w.status === 'shot') {
+      stmts.push(db.prepare('INSERT INTO tasks (wedding_id, crew_id, title, due_date) VALUES (?, ?, ?, ?)').bind(row.id, crew[3], 'Colour-correct wedding day photos', day(4)));
+      stmts.push(db.prepare('INSERT INTO tasks (wedding_id, crew_id, title, due_date) VALUES (?, ?, ?, ?)').bind(row.id, crew[1], 'Cut the highlight film', day(10)));
+    } else {
+      stmts.push(db.prepare('INSERT INTO tasks (wedding_id, crew_id, title, due_date) VALUES (?, ?, ?, ?)').bind(row.id, crew[0], 'Recce the venue and plan shots', day(w.start - 2)));
+    }
+    await db.batch(stmts);
+  }
+  return json({ ok: true, role: 'photographer' }, 201, { 'set-cookie': await startSession(env, u.id) });
+}
+
+async function logout(req, env) {
+  const token = cookie(req, 'sid');
+  if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+  return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+}
+
+async function me(user, env) {
+  if (!user) return json({ user: null });
+  const studio = user.studio_id ? await env.DB.prepare('SELECT id, name, phone, upi_id FROM studios WHERE id = ?').bind(user.studio_id).first() : null;
+  return json({ user, studio });
+}
+
+async function readInvite(env, token) {
+  const w = await env.DB.prepare(
+    `SELECT w.id, w.couple, w.start_date, w.end_date, w.city, w.client_name, w.client_email, w.client_user_id, s.name AS studio
+     FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.invite_token = ?`
+  ).bind(token).first();
+  need(w, 404, 'This invite link is not valid');
+  return w;
+}
+async function acceptInvite(req, env, token) {
+  const w = await readInvite(env, token);
+  need(!w.client_user_id, 409, 'This invite has already been used. Please log in.');
+  const b = await body(req);
+  const name = str(b.name, 80), email = str(b.email, 120).toLowerCase(), password = String(b.password || '');
+  need(name, 400, 'Please enter your name');
+  need(isEmail(email), 400, 'Please enter a valid email');
+  need(password.length >= 8, 400, 'Password must be at least 8 characters');
+  const exists = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+  need(!exists, 409, 'An account with this email already exists. Please log in.');
+  const { hash, salt } = await hashPassword(password);
+  const u = await env.DB.prepare(
+    "INSERT INTO users (email, name, phone, role, password_hash, salt) VALUES (?, ?, ?, 'client', ?, ?) RETURNING id"
+  ).bind(email, name, str(b.phone, 20), hash, salt).first();
+  await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ?').bind(u.id, email, w.id).run();
+  return json({ ok: true, role: 'client' }, 201, { 'set-cookie': await startSession(env, u.id) });
+}
+
+// ---------- access ----------
+function requirePhotographer(user) { need(user, 401, 'Please log in'); need(user.role === 'photographer', 403, 'Only photographers can do this'); }
+async function ownWedding(env, user, id) {
+  requirePhotographer(user);
+  const w = await env.DB.prepare('SELECT * FROM weddings WHERE id = ? AND studio_id = ?').bind(id, user.studio_id).first();
+  need(w, 404, 'Wedding not found');
+  return w;
+}
+async function clientWedding(env, user) {
+  need(user, 401, 'Please log in');
+  need(user.role === 'client', 403, 'Only the couple can do this');
+  const w = await env.DB.prepare('SELECT * FROM weddings WHERE client_user_id = ? ORDER BY id DESC LIMIT 1').bind(user.id).first();
+  need(w, 404, 'No wedding is linked to your account yet');
+  return w;
+}
+async function weddingForViewer(env, user, id) {
+  need(user, 401, 'Please log in');
+  if (user.role === 'photographer') return ownWedding(env, user, id);
+  const w = await clientWedding(env, user);
+  need(w.id === id, 404, 'Wedding not found');
+  return w;
+}
+async function guestByToken(env, code, token) {
+  need(token, 401, 'Missing guest pass');
+  const g = await env.DB.prepare(
+    'SELECT g.* FROM guests g JOIN weddings w ON w.id = g.wedding_id WHERE g.token_hash = ? AND w.guest_code = ?'
+  ).bind(await sha256(token), code).first();
+  need(g, 401, 'Guest pass not valid');
+  return g;
+}
+
+// ---------- shared reads ----------
+async function eventsWithCrew(env, weddingIds) {
+  if (!weddingIds.length) return [];
+  const q = weddingIds.map(() => '?').join(',');
+  const { results: ev } = await env.DB.prepare(`SELECT * FROM events WHERE wedding_id IN (${q}) ORDER BY date, time`).bind(...weddingIds).all();
+  if (!ev.length) return [];
+  const eq = ev.map(() => '?').join(',');
+  const { results: ec } = await env.DB.prepare(`SELECT event_id, crew_id FROM event_crew WHERE event_id IN (${eq})`).bind(...ev.map((e) => e.id)).all();
+  return ev.map((e) => ({ ...e, crew: ec.filter((x) => x.event_id === e.id).map((x) => x.crew_id) }));
+}
+async function photoList(env, weddingId) {
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.event_id, p.width, p.height, p.face_count, p.filename,
+            EXISTS(SELECT 1 FROM picks k WHERE k.wedding_id = p.wedding_id AND k.photo_id = p.id) AS picked
+     FROM photos p WHERE p.wedding_id = ? ORDER BY p.id`
+  ).bind(weddingId).all();
+  return results;
+}
+
+// ---------- photographer ----------
+async function overview(env, user) {
+  requirePhotographer(user);
+  const sid = user.studio_id;
+  const studio = await env.DB.prepare('SELECT id, name, phone, upi_id FROM studios WHERE id = ?').bind(sid).first();
+  const { results: weddings } = await env.DB.prepare(
+    `SELECT w.*,
+      (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count,
+      (SELECT COUNT(*) FROM picks k WHERE k.wedding_id = w.id) AS pick_count,
+      (SELECT COUNT(*) FROM guests g WHERE g.wedding_id = w.id) AS guest_count,
+      (SELECT COUNT(*) FROM events e WHERE e.wedding_id = w.id) AS event_count,
+      (SELECT COALESCE(SUM(amount),0) FROM payments y WHERE y.wedding_id = w.id AND y.paid_at IS NULL) AS due_amount,
+      (SELECT COALESCE(SUM(amount),0) FROM payments y WHERE y.wedding_id = w.id AND y.paid_at IS NOT NULL) AS paid_amount
+     FROM weddings w WHERE w.studio_id = ? ORDER BY w.start_date DESC, w.id DESC`
+  ).bind(sid).all();
+  const ids = weddings.map((w) => w.id);
+  const events = await eventsWithCrew(env, ids);
+  const { results: crew } = await env.DB.prepare('SELECT * FROM crew WHERE studio_id = ? ORDER BY name').bind(sid).all();
+  const q = ids.map(() => '?').join(',') || 'NULL';
+  const { results: tasks } = ids.length
+    ? await env.DB.prepare(`SELECT * FROM tasks WHERE wedding_id IN (${q}) ORDER BY status = 'done', due_date, id`).bind(...ids).all()
+    : { results: [] };
+  const { results: payments } = ids.length
+    ? await env.DB.prepare(`SELECT * FROM payments WHERE wedding_id IN (${q}) ORDER BY due_date`).bind(...ids).all()
+    : { results: [] };
+  const weekPhotos = ids.length
+    ? (await env.DB.prepare(`SELECT COUNT(*) AS n FROM photos WHERE wedding_id IN (${q}) AND created_at > datetime('now','-7 days')`).bind(...ids).first()).n
+    : 0;
+  return json({ studio, weddings, events, crew, tasks, payments, weekPhotos });
+}
+
+async function updateStudio(req, env, user) {
+  requirePhotographer(user);
+  const b = await body(req);
+  await env.DB.prepare('UPDATE studios SET name = COALESCE(NULLIF(?, \'\'), name), phone = ?, upi_id = ? WHERE id = ?')
+    .bind(str(b.name, 80), str(b.phone, 20), str(b.upi_id, 80), user.studio_id).run();
+  return json({ ok: true });
+}
+
+const WEDDING_FIELDS = ['couple', 'city', 'venue', 'start_date', 'end_date', 'client_name', 'client_phone', 'client_email', 'status'];
+
+async function createWedding(req, env, user) {
+  requirePhotographer(user);
+  const b = await body(req);
+  const couple = str(b.couple, 80);
+  need(couple, 400, "Please enter the couple's names");
+  let code = randomCode();
+  for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM weddings WHERE guest_code = ?').bind(code).first()); i++) code = randomCode();
+  const w = await env.DB.prepare(
+    `INSERT INTO weddings (studio_id, couple, city, venue, start_date, end_date, client_name, client_phone, client_email, package_amount, invite_token, guest_code)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+  ).bind(user.studio_id, couple, str(b.city, 60), str(b.venue, 120), str(b.start_date, 10), str(b.end_date, 10),
+    str(b.client_name, 80), str(b.client_phone, 20), str(b.client_email, 120).toLowerCase(), int(b.package_amount), randomHex(16), code).first();
+  const fns = Array.isArray(b.functions) ? b.functions.map((f) => str(f, 40)).filter(Boolean).slice(0, 12) : [];
+  if (fns.length) {
+    await env.DB.batch(fns.map((f) => env.DB.prepare('INSERT INTO events (wedding_id, name, date, venue) VALUES (?, ?, ?, ?)').bind(w.id, f, str(b.start_date, 10), str(b.venue, 120))));
+  }
+  return json({ id: w.id }, 201);
+}
+
+async function weddingDetail(env, user, id) {
+  const w = await ownWedding(env, user, id);
+  const events = await eventsWithCrew(env, [id]);
+  const [{ results: payments }, { results: tasks }, { results: crew }, photos, guests] = await Promise.all([
+    env.DB.prepare('SELECT * FROM payments WHERE wedding_id = ? ORDER BY due_date, id').bind(id).all(),
+    env.DB.prepare("SELECT * FROM tasks WHERE wedding_id = ? ORDER BY status = 'done', due_date, id").bind(id).all(),
+    env.DB.prepare('SELECT * FROM crew WHERE studio_id = ? ORDER BY name').bind(user.studio_id).all(),
+    photoList(env, id),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS guests, COALESCE(SUM(downloads),0) AS downloads,
+        (SELECT COUNT(*) FROM guest_matches m JOIN guests g2 ON g2.id = m.guest_id WHERE g2.wedding_id = ?) AS matches
+       FROM guests WHERE wedding_id = ?`
+    ).bind(id, id).first(),
+  ]);
+  const { results: guestList } = await env.DB.prepare(
+    `SELECT g.name, g.phone, g.downloads, g.created_at, (SELECT COUNT(*) FROM guest_matches m WHERE m.guest_id = g.id) AS found
+     FROM guests g WHERE g.wedding_id = ? ORDER BY g.id DESC LIMIT 100`
+  ).bind(id).all();
+  const clientUser = w.client_user_id ? await env.DB.prepare('SELECT name, email FROM users WHERE id = ?').bind(w.client_user_id).first() : null;
+  return json({ wedding: w, events, payments, tasks, crew, photos, guests, guestList, clientUser });
+}
+
+async function updateWedding(req, env, user, id) {
+  await ownWedding(env, user, id);
+  const b = await body(req);
+  const sets = [], vals = [];
+  for (const f of WEDDING_FIELDS) if (f in b) { sets.push(`${f} = ?`); vals.push(str(b[f], 120)); }
+  if ('package_amount' in b) { sets.push('package_amount = ?'); vals.push(int(b.package_amount)); }
+  if ('cover_photo_id' in b) { sets.push('cover_photo_id = ?'); vals.push(int(b.cover_photo_id) || null); }
+  if (sets.length) await env.DB.prepare(`UPDATE weddings SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
+  return json({ ok: true });
+}
+
+async function deleteWedding(env, user, id) {
+  await ownWedding(env, user, id);
+  const db = env.DB;
+  await db.batch([
+    db.prepare('DELETE FROM photo_blobs WHERE photo_id IN (SELECT id FROM photos WHERE wedding_id = ?)').bind(id),
+    db.prepare('DELETE FROM faces WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM photos WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM picks WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM guest_matches WHERE guest_id IN (SELECT id FROM guests WHERE wedding_id = ?)').bind(id),
+    db.prepare('DELETE FROM guest_faces WHERE guest_id IN (SELECT id FROM guests WHERE wedding_id = ?)').bind(id),
+    db.prepare('DELETE FROM guests WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM event_crew WHERE event_id IN (SELECT id FROM events WHERE wedding_id = ?)').bind(id),
+    db.prepare('DELETE FROM events WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM tasks WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM payments WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM weddings WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function setEventCrew(env, user, eventId, crewIds) {
+  if (!Array.isArray(crewIds)) return;
+  const ids = crewIds.map(int).filter(Boolean);
+  const { results: own } = ids.length
+    ? await env.DB.prepare(`SELECT id FROM crew WHERE studio_id = ? AND id IN (${ids.map(() => '?').join(',')})`).bind(user.studio_id, ...ids).all()
+    : { results: [] };
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM event_crew WHERE event_id = ?').bind(eventId),
+    ...own.map((c) => env.DB.prepare('INSERT INTO event_crew (event_id, crew_id) VALUES (?, ?)').bind(eventId, c.id)),
+  ]);
+}
+async function createEvent(req, env, user, wid) {
+  await ownWedding(env, user, wid);
+  const b = await body(req);
+  need(str(b.name), 400, 'Please name the function');
+  const e = await env.DB.prepare('INSERT INTO events (wedding_id, name, date, time, venue, notes) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(wid, str(b.name, 40), str(b.date, 10), str(b.time, 10), str(b.venue, 120), str(b.notes, 400)).first();
+  await setEventCrew(env, user, e.id, b.crew);
+  return json({ id: e.id }, 201);
+}
+async function ownEvent(env, user, id) {
+  requirePhotographer(user);
+  const e = await env.DB.prepare('SELECT e.* FROM events e JOIN weddings w ON w.id = e.wedding_id WHERE e.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(e, 404, 'Function not found');
+  return e;
+}
+async function updateEvent(req, env, user, id) {
+  const e = await ownEvent(env, user, id);
+  const b = await body(req);
+  await env.DB.prepare('UPDATE events SET name = ?, date = ?, time = ?, venue = ?, notes = ? WHERE id = ?')
+    .bind(str(b.name ?? e.name, 40) || e.name, str(b.date ?? e.date, 10), str(b.time ?? e.time, 10), str(b.venue ?? e.venue, 120), str(b.notes ?? e.notes, 400), id).run();
+  await setEventCrew(env, user, id, b.crew);
+  return json({ ok: true });
+}
+async function deleteEvent(env, user, id) {
+  await ownEvent(env, user, id);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM event_crew WHERE event_id = ?').bind(id),
+    env.DB.prepare('UPDATE photos SET event_id = NULL WHERE event_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM events WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function createCrew(req, env, user) {
+  requirePhotographer(user);
+  const b = await body(req);
+  need(str(b.name), 400, 'Please enter a name');
+  const c = await env.DB.prepare('INSERT INTO crew (studio_id, name, role, phone) VALUES (?, ?, ?, ?) RETURNING id')
+    .bind(user.studio_id, str(b.name, 60), str(b.role, 40) || 'Photographer', str(b.phone, 20)).first();
+  return json({ id: c.id }, 201);
+}
+async function deleteCrew(env, user, id) {
+  requirePhotographer(user);
+  const c = await env.DB.prepare('SELECT id FROM crew WHERE id = ? AND studio_id = ?').bind(id, user.studio_id).first();
+  need(c, 404, 'Team member not found');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM event_crew WHERE crew_id = ?').bind(id),
+    env.DB.prepare('UPDATE tasks SET crew_id = NULL WHERE crew_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM crew WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function createTask(req, env, user, wid) {
+  await ownWedding(env, user, wid);
+  const b = await body(req);
+  need(str(b.title), 400, 'Please describe the task');
+  const t = await env.DB.prepare('INSERT INTO tasks (wedding_id, crew_id, title, due_date) VALUES (?, ?, ?, ?) RETURNING id')
+    .bind(wid, int(b.crew_id) || null, str(b.title, 120), str(b.due_date, 10)).first();
+  return json({ id: t.id }, 201);
+}
+async function ownTask(env, user, id) {
+  requirePhotographer(user);
+  const t = await env.DB.prepare('SELECT t.* FROM tasks t JOIN weddings w ON w.id = t.wedding_id WHERE t.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(t, 404, 'Task not found');
+  return t;
+}
+async function updateTask(req, env, user, id) {
+  const t = await ownTask(env, user, id);
+  const b = await body(req);
+  const status = ['todo', 'doing', 'done'].includes(b.status) ? b.status : t.status;
+  const crewId = 'crew_id' in b ? int(b.crew_id) || null : t.crew_id;
+  await env.DB.prepare('UPDATE tasks SET status = ?, crew_id = ?, title = ?, due_date = ? WHERE id = ?')
+    .bind(status, crewId, str(b.title ?? t.title, 120) || t.title, str(b.due_date ?? t.due_date, 10), id).run();
+  return json({ ok: true });
+}
+
+async function createPayment(req, env, user, wid) {
+  await ownWedding(env, user, wid);
+  const b = await body(req);
+  const amount = int(b.amount);
+  need(amount > 0, 400, 'Please enter an amount');
+  const p = await env.DB.prepare('INSERT INTO payments (wedding_id, label, amount, due_date) VALUES (?, ?, ?, ?) RETURNING id')
+    .bind(wid, str(b.label, 60) || 'Payment', amount, str(b.due_date, 10)).first();
+  return json({ id: p.id }, 201);
+}
+async function ownPayment(env, user, id) {
+  requirePhotographer(user);
+  const p = await env.DB.prepare('SELECT y.* FROM payments y JOIN weddings w ON w.id = y.wedding_id WHERE y.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(p, 404, 'Payment not found');
+  return p;
+}
+async function updatePayment(req, env, user, id) {
+  await ownPayment(env, user, id);
+  const b = await body(req);
+  await env.DB.prepare(`UPDATE payments SET paid_at = ${b.paid ? "datetime('now')" : 'NULL'} WHERE id = ?`).bind(id).run();
+  return json({ ok: true });
+}
+
+async function uploadPhoto(req, env, user, wid) {
+  const w = await ownWedding(env, user, wid);
+  const form = await req.formData();
+  const full = form.get('full'), thumb = form.get('thumb');
+  need(full && thumb && typeof full !== 'string', 400, 'Missing photo');
+  const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
+  need(fullBuf.byteLength <= MAX_FULL_BYTES && thumbBuf.byteLength <= 400_000, 413, 'Photo is too large');
+  let eventId = int(form.get('event_id')) || null;
+  if (eventId) {
+    const ok = await env.DB.prepare('SELECT 1 FROM events WHERE id = ? AND wedding_id = ?').bind(eventId, wid).first();
+    if (!ok) eventId = null;
+  }
+  let faces = [];
+  try { faces = JSON.parse(form.get('faces') || '[]'); } catch { faces = []; }
+  faces = Array.isArray(faces) ? faces.slice(0, 60).map(b64ToDescriptor) : [];
+  const p = await env.DB.prepare('INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(wid, eventId, str(form.get('filename'), 120), int(form.get('width')), int(form.get('height')), faces.length).first();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', fullBuf),
+    env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumbBuf),
+    ...faces.map((d) => env.DB.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(p.id, wid, d.buffer)),
+  ]);
+  if (!w.cover_photo_id) await env.DB.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(p.id, wid).run();
+  return json({ id: p.id, faces: faces.length }, 201);
+}
+async function deletePhoto(env, user, id) {
+  requirePhotographer(user);
+  const p = await env.DB.prepare('SELECT p.id, p.wedding_id FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE p.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(p, 404, 'Photo not found');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM photo_blobs WHERE photo_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM faces WHERE photo_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM picks WHERE photo_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM guest_matches WHERE photo_id = ?').bind(id),
+    env.DB.prepare('UPDATE weddings SET cover_photo_id = NULL WHERE cover_photo_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM photos WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function servePhoto(req, env, user, id, kind, url) {
+  need(kind === 'full' || kind === 'thumb', 404, 'Not found');
+  const p = await env.DB.prepare('SELECT id, wedding_id FROM photos WHERE id = ?').bind(id).first();
+  need(p, 404, 'Not found');
+  let allowed = false;
+  if (user?.role === 'photographer') allowed = !!(await env.DB.prepare('SELECT 1 FROM weddings WHERE id = ? AND studio_id = ?').bind(p.wedding_id, user.studio_id).first());
+  else if (user?.role === 'client') allowed = !!(await env.DB.prepare('SELECT 1 FROM weddings WHERE id = ? AND client_user_id = ?').bind(p.wedding_id, user.id).first());
+  const gt = url.searchParams.get('gt');
+  if (!allowed && gt) {
+    allowed = !!(await env.DB.prepare(
+      'SELECT 1 FROM guest_matches m JOIN guests g ON g.id = m.guest_id WHERE g.token_hash = ? AND m.photo_id = ? AND g.wedding_id = ?'
+    ).bind(await sha256(gt), id, p.wedding_id).first());
+  }
+  need(allowed, 403, 'Not allowed');
+  const b = await env.DB.prepare('SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = ?').bind(id, kind).first();
+  need(b, 404, 'Not found');
+  const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' };
+  if (url.searchParams.get('download')) headers['content-disposition'] = `attachment; filename="photo-${id}.jpg"`;
+  return new Response(toBytes(b.data), { headers });
+}
+
+// ---------- couple (client) ----------
+async function clientHome(env, user) {
+  const w = await clientWedding(env, user);
+  const studio = await env.DB.prepare('SELECT name, phone, upi_id FROM studios WHERE id = ?').bind(w.studio_id).first();
+  const events = await eventsWithCrew(env, [w.id]);
+  const { results: payments } = await env.DB.prepare('SELECT * FROM payments WHERE wedding_id = ? ORDER BY due_date, id').bind(w.id).all();
+  const photos = await photoList(env, w.id);
+  const { invite_token, ...safe } = w;
+  return json({ wedding: safe, studio, events, payments, photos });
+}
+async function togglePick(req, env, user, photoId) {
+  const w = await clientWedding(env, user);
+  need(!w.picks_submitted_at, 409, 'Your picks were already sent to the studio');
+  const p = await env.DB.prepare('SELECT id FROM photos WHERE id = ? AND wedding_id = ?').bind(photoId, w.id).first();
+  need(p, 404, 'Photo not found');
+  const b = await body(req);
+  if (b.picked) await env.DB.prepare('INSERT OR IGNORE INTO picks (wedding_id, photo_id) VALUES (?, ?)').bind(w.id, photoId).run();
+  else await env.DB.prepare('DELETE FROM picks WHERE wedding_id = ? AND photo_id = ?').bind(w.id, photoId).run();
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM picks WHERE wedding_id = ?').bind(w.id).first();
+  return json({ ok: true, picks: n.n });
+}
+async function submitPicks(env, user) {
+  const w = await clientWedding(env, user);
+  need(!w.picks_submitted_at, 409, 'Your picks were already sent');
+  const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM picks WHERE wedding_id = ?').bind(w.id).first()).n;
+  need(n > 0, 400, 'Pick at least one photo first');
+  await env.DB.batch([
+    env.DB.prepare("UPDATE weddings SET picks_submitted_at = datetime('now'), status = 'editing' WHERE id = ?").bind(w.id),
+    env.DB.prepare('INSERT INTO tasks (wedding_id, title, due_date) VALUES (?, ?, ?)').bind(w.id, `Edit ${n} photos picked by the couple`, ''),
+  ]);
+  return json({ ok: true, picks: n });
+}
+async function clientMarkPaid(env, user, id) {
+  const w = await clientWedding(env, user);
+  const p = await env.DB.prepare('SELECT id FROM payments WHERE id = ? AND wedding_id = ?').bind(id, w.id).first();
+  need(p, 404, 'Payment not found');
+  await env.DB.prepare("UPDATE payments SET client_marked_paid_at = datetime('now') WHERE id = ?").bind(id).run();
+  return json({ ok: true });
+}
+async function reopenPicks(env, user, wid) {
+  await ownWedding(env, user, wid);
+  await env.DB.prepare('UPDATE weddings SET picks_submitted_at = NULL WHERE id = ?').bind(wid).run();
+  return json({ ok: true });
+}
+
+// ---------- guests ----------
+async function weddingByCode(env, code) {
+  const w = await env.DB.prepare(
+    `SELECT w.id, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone,
+      (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count
+     FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.guest_code = ?`
+  ).bind(String(code).toUpperCase()).first();
+  need(w, 404, 'We could not find this wedding. Check the code and try again.');
+  return w;
+}
+async function guestCover(env, code) {
+  const w = await weddingByCode(env, code);
+  const pid = w.cover_photo_id || (await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ? ORDER BY id LIMIT 1').bind(w.id).first())?.id;
+  need(pid, 404, 'No cover');
+  const b = await env.DB.prepare("SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = 'thumb'").bind(pid).first();
+  need(b, 404, 'No cover');
+  return new Response(toBytes(b.data), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=3600' } });
+}
+async function refreshMatches(env, guest) {
+  const { results: mine } = await env.DB.prepare('SELECT descriptor FROM guest_faces WHERE guest_id = ?').bind(guest.id).all();
+  const targets = mine.map((m) => asFloats(m.descriptor));
+  const { results: faces } = await env.DB.prepare('SELECT photo_id, descriptor FROM faces WHERE wedding_id = ?').bind(guest.wedding_id).all();
+  const hits = new Set();
+  for (const f of faces) {
+    if (hits.has(f.photo_id)) continue;
+    const d = asFloats(f.descriptor);
+    if (targets.some((t) => distance(t, d) < MATCH_THRESHOLD)) hits.add(f.photo_id);
+  }
+  const stmts = [...hits].map((pid) => env.DB.prepare('INSERT OR IGNORE INTO guest_matches (guest_id, photo_id) VALUES (?, ?)').bind(guest.id, pid));
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.event_id, p.width, p.height, e.name AS event_name FROM guest_matches m JOIN photos p ON p.id = m.photo_id
+     LEFT JOIN events e ON e.id = p.event_id WHERE m.guest_id = ? ORDER BY p.id`
+  ).bind(guest.id).all();
+  return results;
+}
+async function guestSearch(req, env, code) {
+  const w = await weddingByCode(env, code);
+  const b = await body(req);
+  const desc = b64ToDescriptor(b.descriptor);
+  let token = str(b.token, 80), guest = null;
+  if (token) guest = await env.DB.prepare('SELECT * FROM guests WHERE token_hash = ? AND wedding_id = ?').bind(await sha256(token), w.id).first();
+  if (!guest) {
+    token = randomHex(24);
+    guest = await env.DB.prepare('INSERT INTO guests (wedding_id, token_hash, name, phone) VALUES (?, ?, ?, ?) RETURNING *')
+      .bind(w.id, await sha256(token), str(b.name, 60), str(b.phone, 20)).first();
+  }
+  const count = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(guest.id).first()).n;
+  need(count < 8, 400, 'You can add up to 8 people');
+  await env.DB.prepare('INSERT INTO guest_faces (guest_id, label, descriptor) VALUES (?, ?, ?)').bind(guest.id, str(b.label, 30) || 'me', desc.buffer).run();
+  const photos = await refreshMatches(env, guest);
+  return json({ token, photos, people: count + 1 });
+}
+async function guestMe(req, env, code) {
+  await weddingByCode(env, code);
+  const g = await guestByToken(env, code, req.headers.get('x-guest-token'));
+  const photos = await refreshMatches(env, g);
+  const people = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(g.id).first()).n;
+  return json({ photos, people, name: g.name });
+}
+async function guestDownloaded(req, env, code) {
+  const g = await guestByToken(env, code, req.headers.get('x-guest-token'));
+  const b = await body(req);
+  await env.DB.prepare('UPDATE guests SET downloads = downloads + ? WHERE id = ?').bind(Math.min(int(b.count), 1000), g.id).run();
+  return json({ ok: true });
+}
+
+// ---------- router ----------
+async function api(req, env, url) {
+  const p = url.pathname.replace(/^\/api/, '');
+  const m = req.method;
+  const user = await currentUser(req, env);
+  let r;
+  const id = (re) => ((r = p.match(re)) ? parseInt(r[1], 10) : null);
+
+  if (p === '/signup' && m === 'POST') return signup(req, env);
+  if (p === '/login' && m === 'POST') return login(req, env);
+  if (p === '/logout' && m === 'POST') return logout(req, env);
+  if (p === '/demo' && m === 'POST') return demo(env);
+  if (p === '/me' && m === 'GET') return me(user, env);
+  if ((r = p.match(/^\/invite\/([a-f0-9]{32})$/))) {
+    if (m === 'GET') { const w = await readInvite(env, r[1]); return json({ ...w, taken: !!w.client_user_id }); }
+    if (m === 'POST') return acceptInvite(req, env, r[1]);
+  }
+
+  if (p === '/overview' && m === 'GET') return overview(env, user);
+  if (p === '/studio' && m === 'PATCH') return updateStudio(req, env, user);
+  if (p === '/weddings' && m === 'POST') return createWedding(req, env, user);
+  if (id(/^\/weddings\/(\d+)$/) !== null) {
+    const wid = id(/^\/weddings\/(\d+)$/);
+    if (m === 'GET') return weddingDetail(env, user, wid);
+    if (m === 'PATCH') return updateWedding(req, env, user, wid);
+    if (m === 'DELETE') return deleteWedding(env, user, wid);
+  }
+  if ((r = p.match(/^\/weddings\/(\d+)\/(events|tasks|payments|photos|reopen-picks)$/))) {
+    const wid = parseInt(r[1], 10), what = r[2];
+    if (what === 'events' && m === 'POST') return createEvent(req, env, user, wid);
+    if (what === 'tasks' && m === 'POST') return createTask(req, env, user, wid);
+    if (what === 'payments' && m === 'POST') return createPayment(req, env, user, wid);
+    if (what === 'photos' && m === 'POST') return uploadPhoto(req, env, user, wid);
+    if (what === 'photos' && m === 'GET') { await weddingForViewer(env, user, wid); return json(await photoList(env, wid)); }
+    if (what === 'reopen-picks' && m === 'POST') return reopenPicks(env, user, wid);
+  }
+  if ((r = p.match(/^\/events\/(\d+)$/))) {
+    if (m === 'PATCH') return updateEvent(req, env, user, +r[1]);
+    if (m === 'DELETE') return deleteEvent(env, user, +r[1]);
+  }
+  if (p === '/crew' && m === 'POST') return createCrew(req, env, user);
+  if ((r = p.match(/^\/crew\/(\d+)$/)) && m === 'DELETE') return deleteCrew(env, user, +r[1]);
+  if ((r = p.match(/^\/tasks\/(\d+)$/))) {
+    if (m === 'PATCH') return updateTask(req, env, user, +r[1]);
+    if (m === 'DELETE') { await ownTask(env, user, +r[1]); await env.DB.prepare('DELETE FROM tasks WHERE id = ?').bind(+r[1]).run(); return json({ ok: true }); }
+  }
+  if ((r = p.match(/^\/payments\/(\d+)$/))) {
+    if (m === 'PATCH') return updatePayment(req, env, user, +r[1]);
+    if (m === 'DELETE') { await ownPayment(env, user, +r[1]); await env.DB.prepare('DELETE FROM payments WHERE id = ?').bind(+r[1]).run(); return json({ ok: true }); }
+  }
+  if ((r = p.match(/^\/photos\/(\d+)$/)) && m === 'DELETE') return deletePhoto(env, user, +r[1]);
+  if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, user, +r[1], r[2], url);
+
+  if (p === '/client' && m === 'GET') return clientHome(env, user);
+  if ((r = p.match(/^\/picks\/(\d+)$/)) && m === 'POST') return togglePick(req, env, user, +r[1]);
+  if (p === '/client/picks/submit' && m === 'POST') return submitPicks(env, user);
+  if ((r = p.match(/^\/client\/payments\/(\d+)\/paid$/)) && m === 'POST') return clientMarkPaid(env, user, +r[1]);
+
+  if ((r = p.match(/^\/g\/([A-Za-z0-9]{4,12})(\/[a-z]+)?$/))) {
+    const code = r[1].toUpperCase(), sub = r[2] || '';
+    if (sub === '' && m === 'GET') { const w = await weddingByCode(env, code); const { id: _i, cover_photo_id, ...pub } = w; return json({ ...pub, has_cover: !!cover_photo_id || w.photo_count > 0 }); }
+    if (sub === '/cover' && m === 'GET') return guestCover(env, code);
+    if (sub === '/search' && m === 'POST') return guestSearch(req, env, code);
+    if (sub === '/me' && m === 'GET') return guestMe(req, env, code);
+    if (sub === '/downloaded' && m === 'POST') return guestDownloaded(req, env, code);
+  }
+  return fail(404, 'Not found');
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        return await api(req, env, url);
+      } catch (e) {
+        if (e instanceof HttpError) return fail(e.status, e.message);
+        console.error(e);
+        return fail(500, 'Something went wrong. Please try again.');
+      }
+    }
+    const res = await env.ASSETS.fetch(req);
+    if (res.status === 404 && req.method === 'GET' && !url.pathname.includes('.')) {
+      return env.ASSETS.fetch(new Request(new URL('/', url), req));
+    }
+    return res;
+  },
+};

@@ -1,0 +1,71 @@
+// Page router: one page app, real addresses (/, /login, /studio/…, /couple, /g/CODE).
+import { api, toast } from './ui.js';
+import { landing, findWedding } from './pages/landing.js';
+import { loginPage, signupPage, invitePage } from './pages/auth.js';
+import { studioPage } from './pages/studio.js';
+import { couplePage } from './pages/couple.js';
+import { guestPage } from './pages/guest.js';
+
+const app = document.getElementById('app');
+export const session = { user: null, studio: null, loaded: false };
+
+export async function loadSession() {
+  const r = await api('/me').catch(() => ({ user: null }));
+  session.user = r.user; session.studio = r.studio || null; session.loaded = true;
+  return session;
+}
+
+export function go(path, { replace = false } = {}) {
+  if (replace) history.replaceState({}, '', path); else history.pushState({}, '', path);
+  render();
+}
+
+export async function logout() {
+  await api('/logout', { method: 'POST' }).catch(() => {});
+  session.user = null; session.studio = null;
+  toast('You are logged out');
+  go('/');
+}
+
+const homeFor = (user) => (user?.role === 'photographer' ? '/studio' : user?.role === 'client' ? '/couple' : '/login');
+
+let renderId = 0;
+export async function render() {
+  const id = ++renderId;
+  if (!session.loaded) await loadSession();
+  if (id !== renderId) return;
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  const parts = path.split('/').filter(Boolean);
+  const user = session.user;
+  window.scrollTo(0, 0);
+  document.body.className = '';
+
+  if (path === '/') return landing(app, session);
+  if (path === '/find') return findWedding(app);
+  if (path === '/login') return user ? go(homeFor(user), { replace: true }) : loginPage(app);
+  if (path === '/signup') return user ? go(homeFor(user), { replace: true }) : signupPage(app);
+  if (parts[0] === 'invite' && parts[1]) return invitePage(app, parts[1]);
+  if (parts[0] === 'g' && parts[1]) return guestPage(app, parts[1].toUpperCase());
+
+  if (parts[0] === 'studio') {
+    if (!user) return go('/login?next=' + encodeURIComponent(path), { replace: true });
+    if (user.role !== 'photographer') return go(homeFor(user), { replace: true });
+    return studioPage(app, parts.slice(1));
+  }
+  if (parts[0] === 'couple') {
+    if (!user) return go('/login?next=' + encodeURIComponent(path), { replace: true });
+    if (user.role !== 'client') return go(homeFor(user), { replace: true });
+    return couplePage(app, parts.slice(1));
+  }
+  app.innerHTML = `<main class="center-page"><h1 class="display">Page not found</h1><p class="muted">This address does not exist.</p><a class="btn dark" href="/" data-link>Go home</a></main>`;
+}
+
+// Internal links (<a data-link>) change page without reloading.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-link]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
+  e.preventDefault();
+  go(a.getAttribute('href'));
+});
+window.addEventListener('popstate', render);
+render();

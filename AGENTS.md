@@ -1,10 +1,16 @@
-# Studio app (prototype)
+# Studio app
 
-One scrolling page for wedding photographers: home, calendar, weddings & clients, albums (couple picks, guest selfie search).
+Wedding photography SaaS: photographer dashboard, couple page, guest selfie search.
+
+- `index.html` + `src/app/` — the app (plain JS, Vite). Pages in `src/app/pages/`: landing, auth (signup/login/invite), studio (photographer), couple, guest.
+- `worker/index.js` — server code (Cloudflare Worker, API under `/api/*`), copied to `dist/_worker.js` on build.
+- `migrations/` — D1 (SQLite) database. Never edit a published migration; add the next file.
+- `prototype.html` + `src/main.js` + `src/style.css` — the earlier static design prototype, kept at `/prototype.html`.
+- Face recognition runs in the browser (`@vladmandic/face-api`, models in `public/models`); the server only compares 128-number face codes (threshold in `worker/index.js`).
+- Photos are stored as blobs in D1 (fine for testing; move to R2/object storage before real customers).
 
 - Install: `npm install`
-- Start: `npm run dev -- --port 5173`
-- Build: `npm run build` (static files in `dist/`)
+- Start: `PORT=5173 npm run dev` (builds, applies migrations to the local database in `.wrangler/`, runs `wrangler dev`). No hot reload: restart after changes.
+- Build: `npm run build` (output in `dist/`, including `_worker.js`)
 
-Photos in `public/photos` are from Wikimedia Commons (CC BY-SA / CC BY / CC0); credits are in the page footer.
-Face matching is simulated in this prototype.
+Sample photos in `public/photos` are from Wikimedia Commons (CC BY-SA / CC BY / CC0).
