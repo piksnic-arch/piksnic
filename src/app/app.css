@@ -935,8 +935,8 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
   -webkit-mask-image:linear-gradient(180deg,transparent 0,#000 220px);mask-image:linear-gradient(180deg,transparent 0,#000 220px)}
 .lx-paper h2{margin:0 auto;font-family:'Inter Tight',system-ui,sans-serif;font-weight:400;font-size:clamp(28px,3.4vw,42px);letter-spacing:-.035em;line-height:1.12}
 .lx-sub{max-width:540px;margin:16px auto 0;font-size:14.5px;line-height:1.6;color:rgba(255,255,255,.74)}
-.lx-grid{display:grid;grid-template-columns:repeat(3,1fr);max-width:1180px;margin:54px auto 0;text-align:left;border-top:1px solid rgba(255,255,255,.16);border-left:1px solid rgba(255,255,255,.16)}
-.lx-grid.three{max-width:960px;margin:40px auto 34px}
+.lx-grid{display:grid;grid-template-columns:repeat(4,1fr);max-width:1180px;margin:54px auto 0;text-align:left;border-top:1px solid rgba(255,255,255,.16);border-left:1px solid rgba(255,255,255,.16)}
+.lx-grid.three{grid-template-columns:repeat(3,1fr);max-width:960px;margin:40px auto 34px}
 .lx-cell{position:relative;display:flex;flex-direction:column;min-height:200px;padding:24px 22px;background:rgba(255,255,255,.05);border-right:1px solid rgba(255,255,255,.16);border-bottom:1px solid rgba(255,255,255,.16);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:background .35s}
 .lx-cell:hover{background:rgba(255,255,255,.12)}
 .lx-cell svg{width:20px;height:20px;color:rgba(255,255,255,.85)}

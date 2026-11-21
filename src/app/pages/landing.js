@@ -17,6 +17,8 @@ export function landing(app, session) {
     ai: '<path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
     share: '<circle cx="6.5" cy="12" r="2.3"/><circle cx="17.5" cy="6.5" r="2.3"/><circle cx="17.5" cy="17.5" r="2.3"/><path d="M8.6 11l6.8-3.4M8.6 13l6.8 3.4"/>',
     cal: '<path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4"/><path d="M9 14.5l2 2 4-4"/>',
+    bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+    chip: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/>',
     folder: '<path d="M4 7a1 1 0 0 1 1-1h4.5l2 2H19a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M8.5 13.5l2 2 4-4"/>',
   };
   const ic = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -34,10 +36,10 @@ export function landing(app, session) {
       </nav>
     </header>
     <div class="lx-head">
-      <p class="lx-eye"><i></i>The photo platform for photographers</p>
+      <p class="lx-eye"><i></i>The photo platform for everyone</p>
       <h1>Store, share and deliver<br>every photo, beautifully.</h1>
       <p class="lx-lead">Cloud photo storage, stunning client galleries, AI face recognition and event management.
-        Everything your studio needs, in one calm place.</p>
+        Everything you need, in one calm place.</p>
       <div class="lx-btns">
         <a class="lx-btn light" href="/signup" data-link>Start for free</a>
         <button class="lx-btn glass" data-demo><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Try the demo</button>
@@ -45,12 +47,12 @@ export function landing(app, session) {
     </div>
     <div class="lx-map">
       <svg class="lx-lines" viewBox="0 0 760 300" aria-hidden="true">
-        <path d="M240 30H256Q270 30 270 44V256Q270 270 256 270H240"/><path d="M222 110H270M222 190H270M270 150H292"/>
-        <path d="M520 30H504Q490 30 490 44V256Q490 270 504 270H520"/><path d="M538 110H490M538 190H490M490 150H468"/>
+        <path d="M240 20H256Q270 20 270 34V266Q270 280 256 280H240"/><path d="M222 85H270M214 150H292M222 215H270"/>
+        <path d="M520 20H504Q490 20 490 34V266Q490 280 504 280H520"/><path d="M538 85H490M546 150H468M538 215H490"/>
       </svg>
       <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
-      ${chip('cloud', 'Cloud photo storage', 240, 30, 'l')}${chip('ai', 'AI face recognition', 222, 110, 'l')}${chip('face', 'Guest selfie search', 222, 190, 'l')}${chip('qr', 'QR event access', 240, 270, 'l')}
-      ${chip('gallery', 'Client galleries', 520, 30, 'r')}${chip('share', 'Photo sharing', 538, 110, 'r')}${chip('heart', 'Favourites & picks', 538, 190, 'r')}${chip('cal', 'Event management', 520, 270, 'r')}
+      ${chip('cloud', 'Cloud photo storage', 240, 20, 'l')}${chip('ai', 'AI face recognition', 222, 85, 'l')}${chip('chip', 'AI powered', 214, 150, 'l')}${chip('face', 'Guest selfie search', 222, 215, 'l')}${chip('qr', 'QR sharing', 240, 280, 'l')}
+      ${chip('gallery', 'Client galleries', 520, 20, 'r')}${chip('share', 'Photo sharing', 538, 85, 'r')}${chip('bell', 'Automated reminders', 546, 150, 'r')}${chip('heart', 'Favourites & picks', 538, 215, 'r')}${chip('cal', 'Event management', 520, 280, 'r')}
     </div>
     <a class="lx-scroll" href="#features" aria-label="See features"><span></span></a>
   </section>
@@ -67,6 +69,8 @@ export function landing(app, session) {
       ${cell('share', 'Photo sharing', 'Share by private link, WhatsApp or a QR code at the venue. Clients and guests download in one tap.')}
       ${cell('cal', 'Event management', 'Every project with its dates, client, tasks, editing progress and calendar, in one view.')}
       ${cell('heart', 'Favourites &amp; picks', 'Clients heart their favourite photos and send them to you for the album, straight from the gallery.')}
+      ${cell('bell', 'Automated reminders', 'Timely nudges for shoots, tasks and deadlines, and gentle reminders for clients to pick their favourites.')}
+      ${cell('chip', 'AI powered', 'Smart face matching and organising do the slow work for you, so you spend your time shooting, not sorting.')}
     </div>
 
     <div class="lx-pricing" id="pricing">
