@@ -6,7 +6,8 @@ export function landing(app, session) {
   const u = session.user;
   const dash = u ? (u.role === 'photographer' ? '/studio' : '/couple') : null;
   app.innerHTML = `
-  <header class="site-top">
+  <div class="land-bg" aria-hidden="true"></div>
+  <header class="site-top glassy">
     <a class="wordmark" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
     <nav class="site-links">
       <a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find my photos</a>
@@ -18,7 +19,7 @@ export function landing(app, session) {
 
   <main class="landing">
     <section class="hero">
-      <div class="hero-text">
+      <div class="hero-text glassy">
         <p class="eyebrow">For Indian wedding photographers</p>
         <h1 class="display">Every wedding, shoot, edit and payment in one calm place.</h1>
         <p class="lead">Plan every function and your crew, share photos with the couple, let them pick favourites,
@@ -37,15 +38,15 @@ export function landing(app, session) {
     </section>
 
     <section class="how" id="how">
-      <div class="how-col">
+      <div class="how-col glassy">
         <span class="num">01</span><h3>You, the photographer</h3>
         <p>Add a wedding with all its functions, give each shoot a crew, track editing tasks and payments due. Upload photos once.</p>
       </div>
-      <div class="how-col">
+      <div class="how-col glassy">
         <span class="num">02</span><h3>The couple</h3>
         <p>They get their own login: their schedule, every photo, a heart to pick album favourites, and payments by UPI.</p>
       </div>
-      <div class="how-col">
+      <div class="how-col glassy">
         <span class="num">03</span><h3>The guests</h3>
         <p>Scan the QR code at the venue, take a selfie, and see only the photos they appear in. Download or share on WhatsApp.</p>
       </div>
@@ -54,9 +55,9 @@ export function landing(app, session) {
     <section class="pricing" id="pricing">
       <h2 class="display">Simple pricing in rupees</h2>
       <div class="plans">
-        <div class="plan"><h4>Starter</h4><p class="price">₹0</p><p class="muted">2 weddings, 2,000 photos</p></div>
+        <div class="plan glassy"><h4>Starter</h4><p class="price">₹0</p><p class="muted">2 weddings, 2,000 photos</p></div>
         <div class="plan on"><h4>Studio</h4><p class="price">₹4,990<small>/year</small></p><p class="muted">Unlimited weddings, 1,00,000 photos, guest selfie search</p></div>
-        <div class="plan"><h4>Pro</h4><p class="price">₹12,990<small>/year</small></p><p class="muted">5,00,000 photos, team logins, your own branding</p></div>
+        <div class="plan glassy"><h4>Pro</h4><p class="price">₹12,990<small>/year</small></p><p class="muted">5,00,000 photos, team logins, your own branding</p></div>
       </div>
       <a class="btn dark lg" href="/signup" data-link>Get started free</a>
     </section>
