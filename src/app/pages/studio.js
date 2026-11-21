@@ -27,45 +27,57 @@ const ICONS = {
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 
-// The side menu stays on screen between pages, so the curved line can glide to the new page.
+// The side menu: a thin line near the left edge with one small dot per page.
+// Moving the mouse along it swells the nearby dots into icons (like a dock) and names the one under the pointer.
 function sideShell(section) {
   app.innerHTML = `
   <div class="dash">
-    <aside class="side">
-      <a class="wordmark" href="/studio" data-link><b>${esc(session.studio?.name || 'Your')}</b></a>
-      <div class="rail-wrap">
-        <nav class="rail-nav">${NAV.map(([k, l]) => `<a href="/studio${k ? '/' + k : ''}" data-link data-k="${k}" class="${section === k ? 'on' : ''}"><span class="rl">${l}</span><span class="ri">${icon(k)}</span></a>`).join('')}</nav>
-        <svg class="rail-line" aria-hidden="true"><path class="rail-glow"/><path class="rail-path"/></svg>
-        <span class="rail-node" aria-hidden="true"><i></i><b></b></span>
+    <aside class="side" aria-label="Menu">
+      <div class="rail">
+        <span class="rail-line" aria-hidden="true"></span><span class="rail-glow" aria-hidden="true"></span>
+        <nav class="rail-nav">${NAV.map(([k, l]) => `<a href="/studio${k ? '/' + k : ''}" data-link data-k="${k}" class="rail-item ${section === k ? 'on' : ''}" aria-label="${l}"><span class="ri">${icon(k)}</span><span class="rl">${l}</span></a>`).join('')}</nav>
+        <button class="rail-item rail-me" data-act="logout" aria-label="Log out"><span class="ri"><b>${esc(initials(session.user.name))}</b></span><span class="rl">${esc(session.user.name)} · Log out</span></button>
       </div>
-      <div class="side-me"><span class="av">${esc(initials(session.user.name))}</span><div><b>${esc(session.user.name)}</b><button class="link" data-act="logout">Log out</button></div></div>
     </aside>
     <main class="dash-main" id="view"></main>
   </div>`;
   app.querySelector('[data-act=logout]').onclick = logout;
-  const wrap = app.querySelector('.rail-wrap');
-  const nav = wrap.querySelector('.rail-nav');
-  // Hovering pulls the line towards that item; leaving lets it settle back on the open page.
-  nav.querySelectorAll('a').forEach((a) => a.addEventListener('mouseenter', () => moveRail(a, true)));
-  nav.addEventListener('mouseleave', () => moveRail(nav.querySelector('a.on'), false));
-  new ResizeObserver(() => moveRail(nav.querySelector('a.on'), false, true)).observe(wrap);
+  const rail = app.querySelector('.rail');
+  const items = () => [...rail.querySelectorAll('.rail-item')];
+  let frame = 0;
+  rail.addEventListener('mousemove', (e) => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      let near = null, best = 1e9;
+      for (const it of items()) {
+        const r = it.getBoundingClientRect();
+        const dist = Math.abs(e.clientY - (r.top + r.height / 2));
+        const t = Math.max(0, 1 - dist / 110);
+        it.style.setProperty('--s', (t * t * (3 - 2 * t)).toFixed(3));
+        if (dist < best) { best = dist; near = it; }
+      }
+      items().forEach((it) => it.classList.toggle('near', it === near && best < 34));
+      rail.classList.add('awake');
+      glideTo(best < 34 ? near : rail.querySelector('.rail-item.on'));
+    });
+  });
+  rail.addEventListener('mouseleave', () => {
+    cancelAnimationFrame(frame);
+    items().forEach((it) => { it.style.setProperty('--s', 0); it.classList.remove('near'); });
+    rail.classList.remove('awake');
+    glideTo(rail.querySelector('.rail-item.on'));
+  });
+  window.addEventListener('resize', () => glideTo(app.querySelector('.rail-item.on')));
 }
 
-function moveRail(a, hover = false, instant = false) {
-  const wrap = app.querySelector('.rail-wrap');
-  if (!wrap || !a) return;
-  const svg = wrap.querySelector('.rail-line'), node = wrap.querySelector('.rail-node');
-  const W = svg.clientWidth, H = wrap.clientHeight;
-  const wr = wrap.getBoundingClientRect(), rr = a.querySelector('.ri').getBoundingClientRect();
-  const y = rr.top - wr.top + rr.height / 2;
-  const rest = W - 6, bump = 12, reach = 78;
-  const d = `M ${rest} -20 L ${rest} ${y - reach * 1.6} C ${rest} ${y - reach * 0.7}, ${bump} ${y - reach * 0.55}, ${bump} ${y} C ${bump} ${y + reach * 0.55}, ${rest} ${y + reach * 0.7}, ${rest} ${y + reach * 1.6} L ${rest} ${H + 20}`;
-  wrap.classList.toggle('instant', instant);
-  svg.querySelectorAll('path').forEach((p) => (p.style.d = `path('${d}')`));
-  node.style.transform = `translate(${wrap.clientWidth - W + bump}px, ${y}px)`;
-  node.querySelector('b').textContent = `Step 0${NAV.findIndex(([k]) => k === a.dataset.k) + 1}`;
-  wrap.classList.toggle('hovering', hover);
-  if (instant) requestAnimationFrame(() => wrap.classList.remove('instant'));
+// The bright part of the line slides to the open (or hovered) page.
+function glideTo(it) {
+  const rail = app.querySelector('.rail');
+  if (!rail) return;
+  if (!it) { rail.style.setProperty('--ga', 0); return; }
+  const rr = rail.getBoundingClientRect(), r = it.getBoundingClientRect();
+  rail.style.setProperty('--gy', `${r.top - rr.top + r.height / 2}px`);
+  rail.style.setProperty('--ga', 1);
 }
 
 export async function studioPage(root, p) {
@@ -74,7 +86,7 @@ export async function studioPage(root, p) {
   document.body.className = 'glass';
   if (!app.querySelector('.dash .rail-nav')) sideShell(section);
   app.querySelectorAll('.rail-nav a').forEach((a) => a.classList.toggle('on', a.dataset.k === section));
-  moveRail(app.querySelector('.rail-nav a.on'), false, !app.querySelector('.rail-path').style.d);
+  requestAnimationFrame(() => glideTo(app.querySelector('.rail-nav a.on')));
   const view = app.querySelector('#view');
   const key = parts.join('/');
   if (view.dataset.key !== key) { view.dataset.key = key; view.innerHTML = '<p class="muted pad">Loading…</p>'; }
