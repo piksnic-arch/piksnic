@@ -141,6 +141,7 @@ async function todayView(view) {
   const openTasks = o.tasks.filter((x) => x.status !== 'done').slice(0, 6);
   const soon = calEntries(o).filter((x) => x.kind !== 'shoot' && !x.done && x.date >= t && daysFromToday(x.date) <= 14);
   const picksWaiting = o.weddings.filter((w) => w.picks_submitted_at && w.status === 'editing');
+  const toldPaid = o.payments.filter((p) => !p.paid_at && p.client_marked_paid_at);
   const guests = o.weddings.reduce((s, w) => s + w.guest_count, 0);
 
   if (!o.weddings.length) {
@@ -186,6 +187,10 @@ async function todayView(view) {
           <a class="grow" href="/studio/calendar" data-link data-cal="${x.date}"><strong>${esc(x.title)}</strong><small>${esc([fmtDate(x.date), fmtTime(x.time), KIND[x.kind]].filter(Boolean).join(' · '))}</small></a></li>`).join('')}</ul>`
           : '<p class="muted">Nothing in the next two weeks. <a href="/studio/calendar" data-link class="link">Open calendar</a></p>'}
 
+        ${toldPaid.length ? `<h2 class="h2">Check these payments</h2><ul class="rows">${toldPaid.map((p) => `
+          <li class="row"><span class="grow"><b>${rupees(p.amount)} · ${esc(wById[p.wedding_id]?.couple)}</b><small>${esc(p.label)} · couple says paid on ${fmtDate(p.client_marked_paid_at.slice(0, 10))}</small></span>
+            <button class="btn sm ghost" data-paid="${p.id}">Confirm received</button></li>`).join('')}</ul>` : ''}
+
         ${picksWaiting.length ? `<h2 class="h2">Couples' picks to edit</h2><ul class="rows">${picksWaiting.map((w) => `
           <li><a class="row" href="/studio/weddings/${w.id}/photos" data-link><span class="grow"><b>${esc(w.couple)}</b><small>${w.pick_count} photos picked</small></span><span>›</span></a></li>`).join('')}</ul>` : ''}
 
@@ -198,6 +203,9 @@ async function todayView(view) {
 
   view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
   view.querySelectorAll('[data-cal]').forEach((a) => a.addEventListener('click', () => calJump(a.dataset.cal)));
+  view.querySelectorAll('[data-paid]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/payments/' + b.dataset.paid, { method: 'PATCH', body: { paid: true } }); toast('Marked as paid'); refresh();
+  }));
   view.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', async () => {
     await api('/tasks/' + c.dataset.done, { method: 'PATCH', body: { status: 'done' } }); toast('Task done'); refresh();
   }));
