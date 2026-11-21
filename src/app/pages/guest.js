@@ -22,6 +22,10 @@ export async function guestPage(app, code) {
 
   const intro = () => {
     stopCamera();
+    if (!w.guest_search) {
+      app.innerHTML = `<main class="guest">${header}<section class="g-card"><h2>Photo search is paused</h2><p class="muted">The studio has turned off photo search for now. Please check back later.</p></section></main>`;
+      return;
+    }
     app.innerHTML = `<main class="guest">${header}
       <section class="g-card">
         <h2>Find your photos</h2>
@@ -86,12 +90,12 @@ export async function guestPage(app, code) {
       <section class="g-results">
         <div class="head-row"><div><h2 class="display">${r.photos.length ? `We found ${r.photos.length} photo${r.photos.length === 1 ? '' : 's'} of you` : 'No photos of you yet'}</h2>
           <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'The studio may still be uploading. Come back to this page later: we keep looking.'}</p></div>
-          <div class="btns">${r.photos.length ? '<button class="btn dark" data-all>Download all</button>' : ''}<button class="btn ghost" data-add>+ Add family member</button><a class="btn wa" target="_blank" rel="noopener" href="${share}">Share with family</a></div></div>
-        <div id="grid">${gridHtml(r.photos, src, (p) => `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
+          <div class="btns">${r.photos.length && w.guest_download ? '<button class="btn dark" data-all>Download all</button>' : ''}<button class="btn ghost" data-add>+ Add family member</button><a class="btn wa" target="_blank" rel="noopener" href="${share}">Share with family</a></div></div>
+        <div id="grid">${gridHtml(r.photos, src, (p) => `${w.guest_download ? `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>` : ''}${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
         <p class="small"><button class="link" data-reset>Not you? Start again</button></p>
       </section></main>`;
     app.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => {
-      lightbox(r.photos, +img.dataset.open, src, (p) => `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>`);
+      lightbox(r.photos, +img.dataset.open, src, (p) => (w.guest_download ? `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>` : ''));
       document.querySelector('dialog.lightbox').addEventListener('click', (e) => { if (e.target.closest('[data-one]')) track(1); });
     }));
     app.querySelectorAll('.ph-dl').forEach((a) => a.addEventListener('click', () => track(1)));
