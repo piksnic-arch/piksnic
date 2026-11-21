@@ -142,7 +142,7 @@ async function todayView(view) {
 
   if (!o.weddings.length) {
     view.innerHTML = `<div class="pad empty-hero">
-      <div class="btns"><button class="btn ghost lg" data-upload>Upload photos</button></div>
+      <div class="btns"><button class="btn clear" data-upload>Upload photos</button></div>
     </div>`;
     view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
     return;
