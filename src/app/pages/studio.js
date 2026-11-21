@@ -650,30 +650,40 @@ async function galleryTab(el, d) {
       <div class="btns"><button class="btn dark" type="submit">Save gallery</button><a class="btn ghost" data-open href="/p/${w.gallery_token}" target="_blank" rel="noopener">${w.gallery_on ? 'Open gallery' : 'Preview'}</a></div>
     </form>
     <div class="gs-prev-wrap"><p class="label">Live preview</p>
-      <div class="gs-prev"><iframe title="Gallery preview" tabindex="-1" loading="lazy"></iframe></div>
-      <p class="small muted">How your client will see it on a computer.</p></div>
+      <div class="gs-prev" aria-hidden="true"><div class="gq">
+        <div class="gq-hero"><div class="gq-cover"></div><div class="gq-text"><small>${esc(session.studio?.name || '')}</small><b></b><em></em><span>View gallery</span></div></div>
+        <div class="gq-bar"><b></b><i>♡ ↓ ↗ ▷</i></div>
+        <div class="gq-grid"></div></div></div>
+      <p class="small muted">How your client will see it. <a class="link" data-full target="_blank" rel="noopener">Open full preview</a></p></div>
   </div>`;
-  const f = el.querySelector('form'), frame = el.querySelector('iframe');
-  let t;
-  const box = el.querySelector('.gs-prev');
-  new ResizeObserver(() => box.style.setProperty('--k', box.clientWidth / 1280)).observe(box);
+  const f = el.querySelector('form'), q = el.querySelector('.gq');
   const previewUrl = () => {
     const q = new URLSearchParams({ embed: '1', d_title: f.gallery_title.value.trim(), d_subtitle: f.gallery_subtitle.value.trim(), d_focus: f.gallery_focus?.value ?? 50 });
     GOPTS.forEach(([k]) => q.set('d_' + k.replace('gallery_', ''), design[k]));
     if (cover) q.set('d_cover_id', cover);
     return `/p/${w.gallery_token}?${q}`;
   };
-  const sync = (now) => {
+  const thumbs = d.photos.slice(0, 12);
+  const sync = () => {
     el.querySelector('.gs-link').classList.toggle('off', !f.gallery_on.checked);
-    clearTimeout(t); t = setTimeout(() => { frame.src = previewUrl(); }, now ? 0 : 450);
+    q.className = `gq gal-${design.gallery_style} gq-c-${design.gallery_cover} gq-f-${design.gallery_font} gq-s-${design.gallery_size} gq-g-${design.gallery_gap}`;
+    const title = f.gallery_title.value.trim() || w.couple;
+    q.querySelector('.gq-text b').textContent = title; q.querySelector('.gq-bar b').textContent = title;
+    q.querySelector('.gq-text em').textContent = f.gallery_subtitle.value.trim() || fmtRange(w.start_date, w.end_date);
+    q.querySelector('.gq-cover').innerHTML = cover ? `<img src="${photoSrc({ id: cover }, 'thumb')}" alt="" style="object-position:50% ${f.gallery_focus?.value ?? 50}%" />` : '';
+    const cols = design.gallery_size === 'large' ? 2 : 3, buckets = [...Array(cols)].map(() => []), h = Array(cols).fill(0);
+    thumbs.forEach((p) => { const k = h.indexOf(Math.min(...h)); buckets[k].push(p); h[k] += (p.height || 3) / (p.width || 2); });
+    q.querySelector('.gq-grid').innerHTML = thumbs.length ? buckets.map((b) => `<div>${b.map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" style="aspect-ratio:${p.width || 2}/${p.height || 3}" />`).join('')}</div>`).join('')
+      : [...Array(cols)].map(() => '<div><i></i><i></i></div>').join('');
+    el.querySelector('[data-full]').href = previewUrl();
   };
-  f.addEventListener('input', () => sync());
+  f.addEventListener('input', sync);
   el.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => {
     design[b.dataset.k] = b.dataset.v;
     el.querySelectorAll(`[data-k="${b.dataset.k}"]`).forEach((x) => x.classList.toggle('on', x === b));
-    sync(true);
+    sync();
   }));
-  el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(true); }));
+  el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
   el.querySelector('[data-copy]').onclick = () => copyText(link);
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -690,7 +700,7 @@ async function galleryTab(el, d) {
       el.querySelector('[data-open]').textContent = f.gallery_on.checked ? 'Open gallery' : 'Preview';
     } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }
   });
-  sync(true);
+  sync();
 }
 
 async function tasksTab(el, d) {
