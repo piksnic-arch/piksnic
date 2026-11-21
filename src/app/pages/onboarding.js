@@ -100,6 +100,7 @@ function roleForm(app, role) {
     try {
       await api('/signup', { method: 'POST', body: Object.fromEntries(new FormData(f)) });
       await loadSession();
+      await welcome(f.name.value.trim());
       go(photo ? '/studio' : '/couple', { replace: true });
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = photo ? 'Create my studio' : 'Create my account';
@@ -168,5 +169,29 @@ export function clientWaiting(app, profile) {
     const to = placeFor(f.code.value);
     if (!to) { err.textContent = 'Please paste the full link your photographer sent.'; return; }
     go(to);
+  });
+}
+
+// Full-screen welcome after sign up: small "Welcome to piksnic", then the name, large. Tap or any key skips.
+function welcome(name) {
+  return new Promise((done) => {
+    const first = name.split(/\s+/)[0] || name;
+    const el = document.createElement('div');
+    el.className = 'wl';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="wl-in"><p class="wl-eye">Welcome to piksnic</p>
+      <h1 class="wl-name" aria-label="${esc(first)}">${[...first].map((c, i) => `<span style="--i:${i}">${esc(c)}</span>`).join('')}</h1>
+      <i class="wl-line"></i></div>`;
+    document.body.append(el);
+    let ended = false;
+    const end = () => {
+      if (ended) return; ended = true;
+      el.classList.add('out');
+      setTimeout(() => { done(); setTimeout(() => el.remove(), 700); }, 450);
+    };
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const t = setTimeout(end, reduced ? 1600 : 3600);
+    const skip = () => { clearTimeout(t); removeEventListener('keydown', skip); end(); };
+    el.addEventListener('click', skip); addEventListener('keydown', skip);
   });
 }
