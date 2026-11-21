@@ -344,7 +344,7 @@ body.glass .dash{display:block}
 .fr-foot button:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
 body.glass .dash-main{padding:125px 24px 120px}
 body.glass .dash-main>.pad,body.glass .couple>.pad,body.glass .g-card,body.glass .g-results{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.42);border-radius:10px;backdrop-filter:blur(30px) saturate(1.15);-webkit-backdrop-filter:blur(30px) saturate(1.15);box-shadow:0 1px 0 rgba(255,255,255,.1) inset,0 50px 90px -30px rgba(18,28,26,.16),0 18px 40px -18px rgba(18,28,26,.1)}
-body.glass .dash-main>.pad,body.glass .couple>.pad{position:relative;width:min(880px,calc(100vw - 440px));margin:0 auto;padding:78px 27px 40px;min-height:calc(100vh - 250px)}
+body.glass .dash-main>.pad,body.glass .couple>.pad{position:relative;width:min(880px,calc(100vw - 380px));margin:0 auto;padding:34px 27px 40px;min-height:calc(100vh - 250px)}
 body.glass .dash-main.enter>.pad,body.glass .couple>.pad{animation:cardin .6s cubic-bezier(.22,.9,.24,1)}
 body.glass .dash-main>.pad::before,body.glass .couple>.pad::before{content:none;position:absolute;left:27px;top:27px;width:26px;height:26px;opacity:.95;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M13 1v24M2.6 7l20.8 12M2.6 19L23.4 7'/%3E%3C/svg%3E") center/contain no-repeat}
@@ -455,7 +455,7 @@ body.glass .ph-dl{background:rgba(11,11,11,.8);color:#fff}
   .fr-foot{order:3;position:static;padding:0 16px 22px;flex-direction:column;align-items:flex-start;gap:12px}
   .fr-right{align-items:flex-start}
   body.glass .dash-main,body.glass .couple{padding:100px 10px 24px}
-  body.glass .dash-main>.pad,body.glass .couple>.pad{width:auto;padding:64px 16px 30px;min-height:0}
+  body.glass .dash-main>.pad,body.glass .couple>.pad{width:auto;padding:24px 16px 30px;min-height:0}
   body.glass .dash-main>.pad::before,body.glass .couple>.pad::before{left:16px;top:20px;width:22px;height:22px}
   body.glass .back{right:16px;top:24px}
 }
@@ -843,7 +843,7 @@ body.guest-gal .link{color:var(--g-ink)}
 /* piksnic logo */
 .pk-logo{display:inline-flex;align-items:center;gap:.42em;line-height:1;color:inherit}
 .pk-icon{height:1.05em;width:auto;flex:none;overflow:visible}
-.pk-word{font-family:'Outfit',system-ui,sans-serif;font-weight:700;letter-spacing:-.025em;font-size:1.25em}
+.pk-word{font-family:'Lexend',system-ui,sans-serif;font-weight:800;letter-spacing:0;font-size:1.2em}
 .wordmark .pk-logo{font-size:17px}
 .fr-brand .pk-logo{font-size:16px}
 .gal-made{margin-top:18px;display:inline-flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.08em;color:var(--g-mute);text-decoration:none;opacity:.8}
@@ -993,9 +993,9 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 @keyframes wlline{to{transform:scaleX(1)}}
 @media (prefers-reduced-motion:reduce){.wl,.wl-eye,.wl-name span,.wl-line{animation-duration:.01s!important;animation-delay:0s!important}}
 
-/* The name "piksnic" in running text: always the logo's wordmark style (Outfit 700, lowercase), whatever surrounds it */
-.pk-name{font-family:'Outfit',system-ui,sans-serif!important;font-weight:700!important;font-style:normal!important;letter-spacing:-.025em!important;text-transform:none!important;font-size:1.12em;line-height:1;white-space:nowrap}
-.lx-foot .pk-name,.ob-eye .pk-name,.wl-eye .pk-name{font-size:1.3em;vertical-align:-.04em}
+/* The name "piksnic" in running text: always the logo's wordmark style (Lexend 800, lowercase), whatever surrounds it */
+.pk-name{font-family:'Lexend',system-ui,sans-serif!important;font-weight:800!important;font-style:normal!important;letter-spacing:0!important;text-transform:none!important;font-size:1.12em;line-height:1;white-space:nowrap}
+.lx-foot .pk-name,.ob-eye .pk-name,.wl-eye .pk-name{font-size:1.2em;vertical-align:-.04em}
 .wl-eye .pk-name{margin-left:.12em}
 
 /* Landing: compact testimonials strip */
@@ -1022,3 +1022,6 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 .lx-who .lx-stars{margin-left:auto}
 @media(max-width:640px){.lx-trust{margin-top:56px}.lx-trust-head{flex-direction:column;align-items:flex-start;gap:14px;margin-bottom:20px}.lx-rev{width:260px}.lx-rail{margin:0 -16px}}
 @media(prefers-reduced-motion:reduce){.lx-track{animation:none}.lx-rail{overflow-x:auto}}
+/* Log-in links: plain text line (not the toggle switch style that shares this class) */
+p.switch{display:block;padding:0;cursor:auto}
+p.switch span{display:inline}

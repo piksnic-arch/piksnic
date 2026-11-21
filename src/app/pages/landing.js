@@ -59,7 +59,7 @@ export function landing(app, session) {
         <path d="M240 30H256Q270 30 270 44V256Q270 270 256 270H240"/><path d="M222 110H270M222 190H270M270 150H292"/>
         <path d="M520 20H504Q490 20 490 34V266Q490 280 504 280H520"/><path d="M538 85H490M546 150H468M538 215H490"/>
       </svg>
-      <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
+      <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="158" />
       ${chip('cloud', 'Cloud photo storage', 240, 30, 'l')}${chip('face', 'Face recognition', 222, 110, 'l')}${chip('chip', 'AI powered', 222, 190, 'l')}${chip('qr', 'QR sharing', 240, 270, 'l')}
       ${chip('gallery', 'Client galleries', 520, 20, 'r')}${chip('share', 'Photo sharing', 538, 85, 'r')}${chip('bell', 'Automated reminders', 546, 150, 'r')}${chip('heart', 'Favourites & picks', 538, 215, 'r')}${chip('cal', 'Event management', 520, 280, 'r')}
     </div>
