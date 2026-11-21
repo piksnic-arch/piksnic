@@ -850,22 +850,6 @@ body.guest-gal .link{color:var(--g-ink)}
 .gal-made .pk-logo{font-size:10px;letter-spacing:0}
 .gal-made:hover{opacity:1}
 
-/* Front page: soft blurred photo wash + frosted glass panels */
-.land-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:var(--bg)}
-.land-bg::before{content:'';position:absolute;inset:-12%;background:url(/photos/couple.jpg) 30% 40%/cover;filter:blur(80px) saturate(1.15);opacity:.42;transform:translateZ(0)}
-.land-bg::after{content:'';position:absolute;inset:0;background:radial-gradient(120% 90% at 85% 0%,rgba(241,240,238,0) 0%,rgba(241,240,238,.55) 70%),linear-gradient(180deg,rgba(241,240,238,.1),rgba(241,240,238,.6))}
-.glassy{background:rgba(255,255,255,.42);-webkit-backdrop-filter:blur(22px) saturate(1.3);backdrop-filter:blur(22px) saturate(1.3);border:1px solid rgba(255,255,255,.65);box-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 24px 60px -32px rgba(60,40,30,.28)}
-.site-top.glassy{position:sticky;top:12px;z-index:20;margin:12px 16px 0;border-radius:18px;padding:14px 28px}
-.hero-text.glassy{border-radius:24px;padding:44px 42px}
-.how{border-top:0}.pricing{border-top:0}.site-foot{border-top-color:rgba(20,20,20,.08)}
-.how-col.glassy{border-radius:20px;padding:28px 26px}
-.plan.glassy{border-color:rgba(255,255,255,.65)}
-@media (max-width:820px){
-  .site-top.glassy{top:8px;margin:8px 10px 0;padding:10px 14px;border-radius:14px}
-  .hero-text.glassy{padding:28px 22px;border-radius:18px}
-}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glassy{background:rgba(255,255,255,.85)}}
-
 /* Onboarding (sign up) — same glass as the inside pages */
 .ob{min-height:100vh;display:grid;place-items:center;padding:110px 20px 60px}
 .ob-card{position:relative;width:min(460px,100%);padding:40px 34px 32px;border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.42);backdrop-filter:blur(30px) saturate(1.15);-webkit-backdrop-filter:blur(30px) saturate(1.15);box-shadow:0 1px 0 rgba(255,255,255,.1) inset,0 50px 90px -30px rgba(18,28,26,.16),0 18px 40px -18px rgba(18,28,26,.1);animation:cardin .6s cubic-bezier(.22,.9,.24,1)}
@@ -909,3 +893,85 @@ body.guest-gal .link{color:var(--g-ink)}
   .ob-row{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){.ob-card,.ob-step.in,.ob-pulse{animation:none}}
+
+/* Front page — misty hills, glass window, logo in the centre */
+body.lx-body{background:#2e3a30;color:#1c1d1b;min-height:100vh}
+.lx-bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.lx-bg::before{content:'';position:absolute;inset:-6%;background:url(/photos/hills-blur.jpg) center/cover;filter:blur(28px) saturate(.9);transform:translateZ(0)}
+.lx-bg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(40,50,44,.15),rgba(20,28,22,.45))}
+.lx-window{max-width:1280px;margin:28px auto;padding:9px;border-radius:24px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.32);backdrop-filter:blur(20px) saturate(1.2);-webkit-backdrop-filter:blur(20px) saturate(1.2);box-shadow:0 40px 100px -40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.25)}
+.lx-hero{position:relative;overflow:hidden;border-radius:16px 16px 0 0;color:#fff;padding:22px 26px 46px;
+  background:linear-gradient(180deg,rgba(22,32,26,.52) 0%,rgba(22,32,26,.22) 42%,rgba(22,32,26,.28) 100%),url(/photos/hills.jpg) center 62%/cover}
+.lx-top{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.lx-brand{color:#fff;text-decoration:none}
+.lx-brand .pk-logo{font-size:17px}
+.lx-nav{display:flex;align-items:center;gap:2px;padding:4px;border-radius:10px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.lx-nav a{padding:7px 11px;border-radius:7px;font-family:var(--mono,'IBM Plex Mono',monospace);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.88);text-decoration:none;transition:background .2s}
+.lx-nav a:hover,.lx-nav a.on{background:rgba(255,255,255,.16);color:#fff}
+.lx-nav a.lx-cta{margin-left:4px;background:#fff;color:#141414;font-weight:500}
+.lx-nav a.lx-cta:hover{background:rgba(255,255,255,.86)}
+.lx-head{text-align:center;max-width:640px;margin:58px auto 0;text-shadow:0 1px 18px rgba(10,20,14,.25)}
+.lx-eye{display:inline-flex;align-items:center;gap:7px;margin:0 0 16px;font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.85)}
+.lx-eye i{width:8px;height:8px;background:currentColor;border-radius:1px}
+.lx-eye.dark{color:#3b3c38}
+.lx-head h1{margin:0;font-family:'Inter Tight',system-ui,sans-serif;font-weight:400;font-size:clamp(32px,4.4vw,52px);line-height:1.1;letter-spacing:-.03em}
+.lx-lead{margin:18px auto 0;max-width:520px;font-size:15px;line-height:1.55;color:rgba(255,255,255,.88)}
+.lx-btns{display:flex;justify-content:center;gap:10px;margin-top:26px;flex-wrap:wrap}
+.lx-btn{display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 16px;border-radius:7px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;cursor:pointer;border:0;transition:background .2s,transform .2s}
+.lx-btn:hover{transform:translateY(-1px)}
+.lx-btn svg{width:13px;height:13px;fill:currentColor}
+.lx-btn.light{background:#fff;color:#141414;text-shadow:none}
+.lx-btn.glass{background:rgba(30,40,34,.35);color:#fff;border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.lx-btn.glass:hover{background:rgba(30,40,34,.5)}
+.lx-btn.dark{background:#1c1d1b;color:#fff}
+.lx-map{position:relative;width:760px;height:300px;margin:46px auto 0}
+.lx-lines{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:rgba(255,255,255,.55);stroke-width:1.2}
+.lx-logo{position:absolute;left:50%;top:50%;width:150px;height:150px;transform:translate(-50%,-50%);display:grid;place-items:center;border-radius:6px;background:#f4f3ef;color:#0d1f38;box-shadow:0 0 0 5px rgba(255,255,255,.28),0 24px 50px -16px rgba(0,0,0,.45)}
+.lx-logo .pk-logo{flex-direction:column;gap:10px;font-size:22px}
+.lx-logo .pk-icon{height:2.1em}
+.lx-logo .pk-word{font-size:.95em}
+.lx-chip{position:absolute;left:var(--x);top:var(--y);display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:6px;white-space:nowrap;font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#fff;background:rgba(26,34,28,.42);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.lx-chip.l{transform:translate(-100%,-50%)}
+.lx-chip.r{transform:translate(0,-50%)}
+.lx-chip svg,.lx-cell svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.lx-paper{background:#f1efe9;border-radius:0 0 16px 16px;padding:64px 40px 26px;text-align:center}
+.lx-paper h2{margin:0 auto;font-family:'Inter Tight',system-ui,sans-serif;font-weight:400;font-size:clamp(26px,3vw,36px);letter-spacing:-.03em;line-height:1.15}
+.lx-sub{max-width:480px;margin:14px auto 0;font-size:13.5px;line-height:1.6;color:#77766f}
+.lx-grid{display:grid;grid-template-columns:repeat(4,1fr);margin:46px 0 0;border-top:1px solid rgba(28,29,27,.1);border-left:1px solid rgba(28,29,27,.1);text-align:left}
+.lx-grid.three{grid-template-columns:repeat(3,1fr);max-width:900px;margin:36px auto 30px}
+.lx-cell{position:relative;display:flex;flex-direction:column;min-height:190px;padding:22px 20px;border-right:1px solid rgba(28,29,27,.1);border-bottom:1px solid rgba(28,29,27,.1);transition:background .3s}
+.lx-cell:hover{background:rgba(28,29,27,.035)}
+.lx-cell svg{width:18px;height:18px;color:#8b8a83}
+.lx-cell h3{margin:auto 0 8px;font-size:15px;font-weight:500;letter-spacing:-.01em}
+.lx-cell p{margin:0;font-size:12.5px;line-height:1.55;color:#7d7c75}
+.lx-cell .d{position:absolute;width:5px;height:5px;background:#1c1d1b;border-radius:1px;z-index:1}
+.lx-cell .tl{left:-3px;top:-3px}.lx-cell .tr{right:-3px;top:-3px}.lx-cell .bl{left:-3px;bottom:-3px}.lx-cell .br{right:-3px;bottom:-3px}
+.lx-pricing{margin-top:84px}
+.lx-plan{min-height:170px}
+.lx-plan h3{margin:0;font-size:13px;font-family:'IBM Plex Mono',monospace;letter-spacing:.08em;text-transform:uppercase;font-weight:500;color:#55554f}
+.lx-price{margin:26px 0 6px!important;font-family:'Inter Tight',system-ui,sans-serif;font-size:32px!important;letter-spacing:-.03em;color:#1c1d1b!important}
+.lx-price small{font-size:13px;color:#8b8a83;margin-left:2px}
+.lx-plan.on{background:#1c1d1b;color:#fff}
+.lx-plan.on h3,.lx-plan.on .lx-price,.lx-plan.on .lx-price small{color:#fff!important}
+.lx-plan.on p{color:rgba(255,255,255,.7)}
+.lx-foot{display:flex;flex-wrap:wrap;justify-content:center;gap:22px;margin-top:70px;padding-top:22px;border-top:1px solid rgba(28,29,27,.08);font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#77766f}
+.lx-foot a{color:#55554f;text-decoration:none}
+.lx-foot a:hover{color:#1c1d1b}
+@media (max-width:980px){
+  .lx-nav a:not(.lx-cta):not([href="/login"]){display:none}
+  .lx-grid{grid-template-columns:1fr 1fr}
+}
+@media (max-width:800px){
+  .lx-window{margin:10px;padding:6px;border-radius:18px}
+  .lx-hero{padding:16px 16px 34px;border-radius:13px 13px 0 0}
+  .lx-head{margin-top:42px}
+  .lx-map{width:auto;height:auto;margin-top:36px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+  .lx-lines{display:none}
+  .lx-logo{position:relative;left:auto;top:auto;transform:none;width:124px;height:124px;margin:0 calc(50% - 62px) 18px}
+  .lx-logo .pk-logo{font-size:18px}
+  .lx-chip,.lx-chip.l,.lx-chip.r{position:static;transform:none;font-size:9.5px;height:28px;padding:0 9px}
+  .lx-paper{padding:46px 16px 22px;border-radius:0 0 13px 13px}
+  .lx-grid,.lx-grid.three{grid-template-columns:1fr}
+  .lx-cell{min-height:0}.lx-cell h3{margin-top:26px}
+}
+@media (prefers-reduced-motion:reduce){.lx-btn{transition:none}}
