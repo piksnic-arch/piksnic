@@ -100,8 +100,13 @@ export async function guestPage(app, code) {
     app.querySelectorAll('.ph-dl').forEach((a) => a.addEventListener('click', () => track(1)));
     app.querySelector('[data-all]')?.addEventListener('click', async (e) => {
       const b = e.target;
-      await downloadAll(r.photos.map(dl), (n, total) => { b.textContent = n < total ? `Downloading ${n}/${total}` : 'Download all'; });
-      track(r.photos.length); toast('Downloads started. Check your Downloads or Gallery.');
+      if (b.disabled) return;
+      b.disabled = true;
+      try {
+        await downloadAll(r.photos.map(dl), (n, total) => { b.textContent = n < total ? `Preparing ${n}/${total}` : 'Download all'; }, 'my-photos');
+        track(r.photos.length); toast('Download ready. Check your Downloads.');
+      } catch { toast('The download stopped. Please try again.'); }
+      finally { b.disabled = false; b.textContent = 'Download all'; }
     });
     app.querySelector('[data-add]').addEventListener('click', () => selfie(null, 'family'));
     app.querySelector('[data-reset]').addEventListener('click', () => { localStorage.removeItem(KEY(code)); intro(); });

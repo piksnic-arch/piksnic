@@ -661,7 +661,8 @@ async function galleryView(env, user, token, key) {
   ).bind(token).first();
   need(w, 404, 'Gallery not found');
   const owner = user?.role === 'photographer' && user.studio_id === w.studio_id;
-  const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!key && key === w.invite_token);
+  // The private client key only works while the gallery is shared (its photos are served through the share link).
+  const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!w.gallery_on && !!key && key === w.invite_token);
   need(w.gallery_on || owner || couple, 404, 'This gallery is not shared yet');
   const picks = couple ? (await env.DB.prepare('SELECT photo_id FROM picks WHERE wedding_id = ?').bind(w.id).all()).results.map((r) => r.photo_id) : [];
   const { results: photos } = await env.DB.prepare('SELECT id, event_id, width, height FROM photos WHERE wedding_id = ? ORDER BY event_id IS NULL, id').bind(w.id).all();

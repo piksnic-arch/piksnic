@@ -43,12 +43,55 @@ export function lightbox(photos, start, src, actions = () => '') {
   return { redraw: draw, close, current: () => photos[i] };
 }
 
-// Downloads files one after another (browsers block many at once).
-export async function downloadAll(urls, onProgress) {
-  for (let n = 0; n < urls.length; n++) {
+// Downloads several photos as one .zip file (browsers and phones block many separate downloads).
+// One photo is downloaded directly. Photos are stored as-is (JPEGs do not compress further).
+export async function downloadAll(urls, onProgress, name = 'photos') {
+  if (urls.length === 1) {
     const a = document.createElement('a');
-    a.href = urls[n]; a.download = ''; document.body.append(a); a.click(); a.remove();
-    onProgress?.(n + 1, urls.length);
-    await new Promise((r) => setTimeout(r, 450));
+    a.href = urls[0]; a.download = ''; document.body.append(a); a.click(); a.remove();
+    onProgress?.(1, 1);
+    return;
   }
+  const files = [];
+  let done = 0;
+  const queue = urls.map((u, i) => [u, i]);
+  const worker = async () => {
+    while (queue.length) {
+      const [u, i] = queue.shift();
+      const r = await fetch(u, { credentials: 'same-origin' });
+      if (r.ok) files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, new Uint8Array(await r.arrayBuffer())];
+      onProgress?.(++done, urls.length);
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  const blob = zipStore(files.filter(Boolean));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `${name}.zip`; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (d) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+
+// Minimal zip writer (no compression).
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  for (const [fname, data] of files) {
+    const nm = enc.encode(fname), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, 0, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true);
+    parts.push(h, nm, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, offset, true);
+    central.push(c, nm);
+    offset += 30 + nm.length + data.length;
+  }
+  const size = central.reduce((s, x) => s + x.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, size, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }

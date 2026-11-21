@@ -737,6 +737,7 @@ dialog.gal-view-dlg::backdrop{background:#0c0b0a}
 
 /* photographer: Gallery tab */
 .gs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:28px;align-items:start}
+.gs>*,.gs-form{min-width:0}
 .gs-link{display:flex;gap:6px;align-items:center;margin:2px 0 16px;transition:opacity .3s}
 .gs-link.off{opacity:.4;pointer-events:none}
 .gs-link input{flex:1;min-width:0;padding:7px 10px;font-size:12.5px;border-radius:6px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:#fff}

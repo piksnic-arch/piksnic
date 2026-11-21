@@ -152,9 +152,17 @@ export async function galleryPage(app, token) {
     if (favs.size) items.push([`Favourites (${favs.size})`, () => downloadSet(g.photos.filter((p) => favs.has(p.id)))]);
     menu(app.querySelector('[data-act=download]'), items);
   };
+  let busy = false;
   const downloadSet = async (ps) => {
-    toast(`Downloading ${ps.length} photo${ps.length === 1 ? '' : 's'}…`);
-    await downloadAll(ps.map(dl), () => {});
+    if (busy) return toast('A download is already being prepared');
+    busy = true;
+    const btn = app.querySelector('[data-act=download]');
+    toast(ps.length > 1 ? `Preparing ${ps.length} photos as one zip file…` : 'Downloading…');
+    try {
+      await downloadAll(ps.map(dl), (n, t) => { if (t > 1) btn.dataset.tip = n < t ? `Preparing ${n}/${t}` : 'Download'; }, (g.title || 'photos').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'photos');
+      if (ps.length > 1) toast('Download ready. Check your Downloads.');
+    } catch { toast('The download stopped. Please check your connection and try again.'); }
+    finally { busy = false; btn.dataset.tip = 'Download'; }
   };
 
   app.querySelector('[data-view]').onclick = () => scrollTo({ top: bar.getBoundingClientRect().top + scrollY, behavior: 'smooth' });
