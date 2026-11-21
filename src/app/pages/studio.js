@@ -80,21 +80,18 @@ function newWedding(after = 'functions') {
   modal({
     title: 'New wedding', submitLabel: 'Create wedding', wide: true,
     html: `<div class="grid2">
-      ${field("Couple's names", 'couple', { required: true, placeholder: 'Ananya & Rohan' })}
+      ${field("Client's name", 'client_name', { required: true, placeholder: 'Ananya Sharma' })}
       ${field('City', 'city', { placeholder: 'Udaipur' })}
-      ${field('Venue', 'venue', { placeholder: 'Leela Palace' })}
-      ${field('Package amount (₹)', 'package_amount', { type: 'number', attrs: 'min="0" step="1000"' })}
       ${field('First day', 'start_date', { type: 'date' })}
       ${field('Last day', 'end_date', { type: 'date' })}
-      ${field("Client's name", 'client_name', { placeholder: 'Who you deal with' })}
-      ${field("Client's mobile", 'client_phone', { type: 'tel' })}
       ${field("Client's email", 'client_email', { type: 'email' })}
     </div>
     <p class="label">Functions to shoot</p>
     <div class="chips">${FUNCTIONS.map((f) => `<label class="chip"><input type="checkbox" name="fn_${f}" ${['Haldi', 'Mehndi', 'Wedding'].includes(f) ? 'checked' : ''} /><span>${f}</span></label>`).join('')}</div>
     <p class="small muted">You can set times, venues and crew for each function next.</p>`,
     onSubmit: async (d) => {
-      if (!d.couple?.trim()) throw new Error("Please enter the couple's names");
+      if (!d.client_name?.trim()) throw new Error("Please enter the client's name");
+      d.couple = d.client_name.trim();
       d.functions = FUNCTIONS.filter((f) => d['fn_' + f]);
       if (d.end_date && d.start_date && d.end_date < d.start_date) throw new Error('The last day is before the first day');
       if (!d.end_date) d.end_date = d.start_date;
