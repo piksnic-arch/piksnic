@@ -997,3 +997,28 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 .pk-name{font-family:'Outfit',system-ui,sans-serif!important;font-weight:700!important;font-style:normal!important;letter-spacing:-.025em!important;text-transform:none!important;font-size:1.12em;line-height:1;white-space:nowrap}
 .lx-foot .pk-name,.ob-eye .pk-name,.wl-eye .pk-name{font-size:1.3em;vertical-align:-.04em}
 .wl-eye .pk-name{margin-left:.12em}
+
+/* Landing: compact testimonials strip */
+.lx-trust{max-width:1180px;margin:72px auto 0;text-align:left}
+.lx-trust-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:24px}
+.lx-trust-head .lx-eye{margin-bottom:12px}
+.lx-paper .lx-trust h2{margin:0;font-size:clamp(24px,2.6vw,32px);line-height:1.1}
+.lx-proof{display:flex;align-items:center;gap:12px;padding:6px 14px 6px 6px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.lx-proof small{font-size:11.5px;color:rgba(255,255,255,.66);white-space:nowrap}.lx-proof b{color:#fff;font-weight:500}
+.lx-stack{display:flex}.lx-stack .lx-av{width:28px;height:28px;font-size:10px;margin-left:-8px;border:2px solid rgba(30,42,34,.9)}.lx-stack .lx-av:first-child{margin-left:0}
+.lx-stars{color:#f3d58a;letter-spacing:1.5px;font-size:10.5px}
+.lx-av{flex:none;display:grid;place-items:center;border-radius:50%;font-weight:500;color:#fff}
+.lx-av.a1{background:linear-gradient(140deg,#c9a27e,#7b5a44)}.lx-av.a2{background:linear-gradient(140deg,#8fa69a,#3f5a4f)}.lx-av.a3{background:linear-gradient(140deg,#b48a9a,#5e4252)}.lx-av.a4{background:linear-gradient(140deg,#9aa4bf,#47506e)}.lx-av.a5{background:linear-gradient(140deg,#c2b28a,#6b5d3c)}
+.lx-rail{overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);mask:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)}
+.lx-track{display:flex;gap:12px;width:max-content;animation:lxslide 48s linear infinite}
+.lx-rail:hover .lx-track{animation-play-state:paused}
+@keyframes lxslide{to{transform:translateX(calc(-50% - 6px))}}
+.lx-rev{width:300px;flex:none;display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:background .35s,border-color .35s}
+.lx-rev:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.26)}
+.lx-rev p{margin:0;font-size:13px;line-height:1.55;color:rgba(255,255,255,.86)}
+.lx-who{display:flex;align-items:center;gap:10px}
+.lx-who .lx-av{width:30px;height:30px;font-size:11px;box-shadow:0 0 0 1.5px rgba(255,255,255,.2)}
+.lx-who b{display:block;font-weight:500;font-size:12.5px}.lx-who span:not(.lx-av):not(.lx-stars){font-size:11px;color:rgba(255,255,255,.58)}
+.lx-who .lx-stars{margin-left:auto}
+@media(max-width:640px){.lx-trust{margin-top:56px}.lx-trust-head{flex-direction:column;align-items:flex-start;gap:14px;margin-bottom:20px}.lx-rev{width:260px}.lx-rail{margin:0 -16px}}
+@media(prefers-reduced-motion:reduce){.lx-track{animation:none}.lx-rail{overflow-x:auto}}

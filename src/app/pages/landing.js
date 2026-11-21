@@ -2,6 +2,15 @@
 import { api, toast, logoHtml } from '../ui.js';
 import { go, loadSession } from '../main.js';
 
+// Sample testimonials (placeholders until real customer quotes are in)
+const REVIEWS = [
+  { i: 'RM', c: 'a1', n: 'Rohit Mehta', w: 'Weddings, Jaipur', s: 5, q: 'I share one QR code at the reception and every guest finds their own photos. No more evenings spent on WhatsApp.' },
+  { i: 'SI', c: 'a2', n: 'Sneha Iyer', w: 'Portraits, Bengaluru', s: 5, q: 'The gallery looks clean and expensive. Clients heart their favourites and I get the list straight away.' },
+  { i: 'AK', c: 'a3', n: 'Arjun Kapoor', w: 'Events, Mumbai', s: 5, q: 'At a 300-person offsite, face recognition picked people out even in group shots. The organisers were surprised.' },
+  { i: 'NV', c: 'a4', n: 'Nikita Verma', w: 'Families, Pune', s: 4, q: 'Simple enough that my parents can use it. I’d love a few more cover layouts, but sharing just works.' },
+  { i: 'KD', c: 'a5', n: 'Karan Desai', w: 'Studio, Ahmedabad', s: 5, q: 'Tasks, editing progress and client picks in one place. Our team finally stopped asking what’s pending.' },
+];
+
 export function landing(app, session) {
   const u = session.user;
   const dash = u ? (u.role === 'photographer' ? '/studio' : '/couple') : null;
@@ -71,6 +80,14 @@ export function landing(app, session) {
       ${cell('heart', 'Favourites &amp; picks', 'Clients heart their favourite photos and send them to you for the album, straight from the gallery.')}
       ${cell('bell', 'Automated reminders', 'Timely nudges for shoots, tasks and deadlines, and gentle reminders for clients to pick their favourites.')}
       ${cell('chip', 'AI powered', 'Smart face matching and organising do the slow work for you, so you spend your time shooting, not sorting.')}
+    </div>
+
+    <div class="lx-trust">
+      <div class="lx-trust-head">
+        <div><p class="lx-eye"><i></i>Loved by photographers</p><h2>Trusted by 5K+ users</h2></div>
+        <div class="lx-proof"><div class="lx-stack">${REVIEWS.map((r) => `<span class="lx-av ${r.c}">${r.i}</span>`).join('')}</div><span class="lx-stars">★★★★★</span><small><b>4.9</b> average rating</small></div>
+      </div>
+      <div class="lx-rail"><div class="lx-track">${[0, 1].map((k) => REVIEWS.map((r) => `<article class="lx-rev"${k ? ' aria-hidden="true"' : ''}><p>“${r.q}”</p><div class="lx-who"><span class="lx-av ${r.c}">${r.i}</span><div><b>${r.n}</b><span>${r.w}</span></div><span class="lx-stars">${'★'.repeat(r.s)}${'☆'.repeat(5 - r.s)}</span></div></article>`).join('')).join('')}</div></div>
     </div>
 
     <div class="lx-pricing" id="pricing">
