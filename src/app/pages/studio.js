@@ -9,7 +9,7 @@ import {
 import { go, logout, session, loadSession } from '../main.js';
 import { gridHtml, lightbox } from '../gallery.js';
 import { layoutHtml, LAYOUTS } from '../layouts.js';
-import { wmFrom, wmTag, WM_POS } from '../watermark.js';
+import { wmFrom, wmTag, WM_POS, cleanLogo } from '../watermark.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
@@ -706,7 +706,7 @@ async function galleryTab(el, d) {
         <div class="wm-body ${w.wm_on ? '' : 'off'}">
           <div class="wm-logo"><span class="wm-chip"></span>
             <div><div class="btns"><label class="btn sm ghost">Upload logo<input type="file" accept="image/png" data-wm-file hidden /></label><button type="button" class="btn sm ghost" data-wm-del>Remove</button></div>
-            <small class="muted">Transparent PNG, up to 2 MB. Used for all your projects.</small><small class="wm-warn"></small></div></div>
+            <small class="muted">Transparent PNG. Used for all your projects.</small><small class="wm-warn"></small></div></div>
           <div class="wm-grid">
             <div class="wm-ctrls">
               <label class="field"><span>Size <em data-wm-out="size"></em></span><input type="range" name="wm_size" min="4" max="60" value="${w.wm_size ?? 18}" /></label>
@@ -786,18 +786,17 @@ async function galleryTab(el, d) {
     if (!file) return;
     wmWarn.textContent = '';
     if (file.type !== 'image/png') { wmWarn.textContent = 'Please choose a PNG file.'; return; }
-    if (file.size > 2 * 1024 * 1024) { wmWarn.textContent = 'The logo must be 2 MB or smaller.'; return; }
+    if (file.size > 8 * 1024 * 1024) { wmWarn.textContent = 'The logo must be 8 MB or smaller.'; return; }
     try {
-      const r = await fetch('/api/studio/watermark', { method: 'POST', headers: { 'content-type': 'image/png' }, body: file, credentials: 'same-origin' });
+      // Keep transparency, take out a plain background, trim empty space.
+      const logo = await cleanLogo(file);
+      if (logo.blob.size > 2 * 1024 * 1024) throw new Error('The logo is too large. Please use a smaller PNG.');
+      const r = await fetch('/api/studio/watermark', { method: 'POST', headers: { 'content-type': 'image/png' }, body: logo.blob, credentials: 'same-origin' });
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload failed');
       session.studio.watermark_v = j.watermark_v;
       if (!f.wm_on.checked) f.wm_on.checked = true;
-      // Tell the photographer when the logo has no see-through background.
-      const im = await createImageBitmap(file), c = document.createElement('canvas'); c.width = Math.min(im.width, 200); c.height = Math.max(1, Math.round((im.height * c.width) / im.width));
-      const cx = c.getContext('2d'); cx.drawImage(im, 0, 0, c.width, c.height);
-      const px = cx.getImageData(0, 0, c.width, c.height).data; let clear = false; for (let k = 3; k < px.length; k += 4) if (px[k] < 250) { clear = true; break; }
-      if (!clear) wmWarn.textContent = 'This logo has no transparent background, so it will show as a box. A transparent PNG looks best.';
-      toast('Logo uploaded. Save the gallery to apply it.');
+      if (logo.plain) wmWarn.textContent = 'This logo has no see-through background, so it may show as a box. A transparent PNG looks best.';
+      toast(logo.removed ? 'Logo uploaded, background removed. Save the gallery to apply it.' : 'Logo uploaded. Save the gallery to apply it.');
       sync();
     } catch (ex) { wmWarn.textContent = ex.message; }
   };
