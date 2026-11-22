@@ -34,7 +34,7 @@ export async function galleryPage(app, token) {
   }
   // Design preview from the photographer's Gallery tab: ?d_cover=split&d_font=classic… (changes only this view)
   const q = new URLSearchParams(location.search);
-  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'layout', 'corner', 'title', 'subtitle', 'wm_on', 'wm_size', 'wm_pos', 'wm_opacity']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
+  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'layout', 'corner', 'title', 'subtitle', 'wm_on', 'wm_size', 'wm_pos', 'wm_opacity', 'wm_x', 'wm_y', 'wm_color', 'wm_invert']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
   if (q.has('d_focus')) g.focus = +q.get('d_focus');
   if (q.has('d_cover_id') && g.photos.some((p) => p.id === +q.get('d_cover_id'))) g.cover_id = +q.get('d_cover_id');
   if (q.has('embed')) g.preview = false;

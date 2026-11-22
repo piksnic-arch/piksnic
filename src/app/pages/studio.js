@@ -9,7 +9,7 @@ import {
 import { go, logout, session, loadSession } from '../main.js';
 import { gridHtml, lightbox } from '../gallery.js';
 import { layoutHtml, LAYOUTS } from '../layouts.js';
-import { wmFrom, wmTag, WM_POS, cleanLogo } from '../watermark.js';
+import { wmFrom, wmTag, WM_POS, posXY, cleanLogo } from '../watermark.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
@@ -712,8 +712,10 @@ async function galleryTab(el, d) {
               <label class="field"><span>Size <em data-wm-out="size"></em></span><input type="range" name="wm_size" min="4" max="60" value="${w.wm_size ?? 18}" /></label>
               <label class="field"><span>Opacity <em data-wm-out="opacity"></em></span><input type="range" name="wm_opacity" min="5" max="100" value="${w.wm_opacity ?? 70}" /></label>
               <p class="label">Position</p><div class="wm-pos" role="radiogroup" aria-label="Watermark position">${WM_POS.map((v) => `<button type="button" data-wm-pos="${v}" class="${(w.wm_pos || 'br') === v ? 'on' : ''}" aria-label="${v}"><i></i></button>`).join('')}</div>
+              <p class="label">Colour</p><div class="wm-colors">${[['', 'Original'], ['#ffffff', 'White'], ['#000000', 'Black']].map(([c, n]) => `<button type="button" data-wm-color="${c}" title="${n}" aria-label="${n}" class="${c ? '' : 'orig'}"${c ? ` style="background:${c}"` : ''}>${c ? '' : 'Aa'}</button>`).join('')}<label class="wm-custom" title="Any colour" aria-label="Any colour"><input type="color" data-wm-pick value="${/^#[0-9a-f]{6}$/i.test(w.wm_color || '') ? w.wm_color : '#c8a96a'}" /></label></div>
+              <label class="wm-inv"><input type="checkbox" name="wm_invert" ${+w.wm_invert ? 'checked' : ''} /> Invert colours <small class="muted">(dark ↔ light)</small></label>
             </div>
-            <div class="wm-prev"><figure class="wm-box"></figure><small class="muted">Watermark preview</small></div>
+            <div class="wm-prev"><figure class="wm-box"></figure><small class="muted">Drag the logo to place it anywhere</small></div>
           </div>
         </div>
       </div>
@@ -735,14 +737,18 @@ async function galleryTab(el, d) {
     const q = new URLSearchParams({ embed: '1', d_title: f.gallery_title.value.trim(), d_subtitle: f.gallery_subtitle.value.trim(), d_focus: f.gallery_focus?.value ?? 50 });
     GOPTS.forEach(([k]) => q.set('d_' + k.replace('gallery_', ''), design[k]));
     if (cover) q.set('d_cover_id', cover);
-    q.set('d_wm_on', f.wm_on.checked ? 1 : 0); q.set('d_wm_size', f.wm_size.value); q.set('d_wm_opacity', f.wm_opacity.value); q.set('d_wm_pos', wmPos);
+    q.set('d_wm_on', f.wm_on.checked ? 1 : 0); q.set('d_wm_size', f.wm_size.value); q.set('d_wm_opacity', f.wm_opacity.value); q.set('d_wm_pos', wmPos); q.set('d_wm_x', Math.round(wmX * 100)); q.set('d_wm_y', Math.round(wmY * 100)); q.set('d_wm_color', wmColor); q.set('d_wm_invert', f.wm_invert.checked ? 1 : 0);
     return `/p/${w.gallery_token}?${q}`;
   };
   const thumbs = d.photos.slice(0, 12);
   // Watermark: the studio's logo (one for all projects) with this project's size, position and opacity.
   let wmPos = w.wm_pos || 'br';
+  let { x: wmX, y: wmY } = posXY(wmPos);
+  if (+w.wm_x >= 0) wmX = w.wm_x / 100;
+  if (+w.wm_y >= 0) wmY = w.wm_y / 100;
+  let wmColor = /^#[0-9a-f]{6}$/i.test(w.wm_color || '') ? w.wm_color : '';
   const wmSrc = () => (session.studio?.watermark_v ? `/api/watermark/${session.studio.id}?v=${session.studio.watermark_v}` : '');
-  const wmNow = () => wmFrom({ wm_on: f.wm_on.checked ? 1 : 0, wm_src: wmSrc(), wm_size: f.wm_size.value, wm_pos: wmPos, wm_opacity: f.wm_opacity.value });
+  const wmNow = () => wmFrom({ wm_on: f.wm_on.checked ? 1 : 0, wm_src: wmSrc(), wm_size: f.wm_size.value, wm_pos: wmPos, wm_x: wmX * 100, wm_y: wmY * 100, wm_color: wmColor, wm_invert: f.wm_invert.checked ? 1 : 0, wm_opacity: f.wm_opacity.value });
   const syncWm = () => {
     const s = wmSrc(), wm = wmNow(), sample = d.photos.find((p) => p.id === cover) || d.photos[0];
     el.querySelector('.wm-body').classList.toggle('off', !f.wm_on.checked);
@@ -750,6 +756,10 @@ async function galleryTab(el, d) {
     el.querySelector('[data-wm-del]').hidden = !s;
     el.querySelector('[data-wm-out=size]').textContent = f.wm_size.value + '%';
     el.querySelector('[data-wm-out=opacity]').textContent = f.wm_opacity.value + '%';
+    el.querySelectorAll('[data-wm-pos]').forEach((b) => { const p = posXY(b.dataset.wmPos); b.classList.toggle('on', Math.abs(p.x - wmX) < 0.01 && Math.abs(p.y - wmY) < 0.01); });
+    const preset = el.querySelector(`[data-wm-color="${wmColor}"]`);
+    el.querySelectorAll('[data-wm-color]').forEach((b) => b.classList.toggle('on', b === preset));
+    el.querySelector('.wm-custom').classList.toggle('on', !!wmColor && !preset);
     el.querySelector('.wm-box').innerHTML = (sample ? `<img src="${photoSrc(sample, 'thumb')}" alt="" />` : '<i></i>')
       + (wm ? wmTag(wm) : s ? '' : '<span class="wm-hint">Upload your logo to see it here</span>');
     return wm;
@@ -779,7 +789,33 @@ async function galleryTab(el, d) {
   }));
   el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
   el.querySelector('[data-copy]').onclick = () => copyText(link);
-  el.querySelectorAll('[data-wm-pos]').forEach((b) => (b.onclick = () => { wmPos = b.dataset.wmPos; el.querySelectorAll('[data-wm-pos]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
+  el.querySelectorAll('[data-wm-pos]').forEach((b) => (b.onclick = () => { wmPos = b.dataset.wmPos; ({ x: wmX, y: wmY } = posXY(wmPos)); sync(); }));
+  el.querySelectorAll('[data-wm-color]').forEach((b) => (b.onclick = () => { wmColor = b.dataset.wmColor; sync(); }));
+  el.querySelector('[data-wm-pick]').addEventListener('input', (e) => { wmColor = e.target.value; sync(); });
+  // Drag the logo on the preview photo; it always stays inside the photo.
+  const box = el.querySelector('.wm-box');
+  let drag = null;
+  box.addEventListener('pointerdown', (e) => {
+    const mark = box.querySelector('.wm-mark');
+    if (!mark) return;
+    e.preventDefault();
+    const r = mark.getBoundingClientRect(), on = e.target.closest('.wm-mark');
+    drag = { dx: on ? e.clientX - r.left : r.width / 2, dy: on ? e.clientY - r.top : r.height / 2, w: r.width, h: r.height };
+    box.setPointerCapture(e.pointerId); box.classList.add('dragging');
+    moveTo(e);
+  });
+  const moveTo = (e) => {
+    if (!drag) return;
+    const b = box.getBoundingClientRect(), m = b.width * 0.03;
+    const free = (n, l) => (n > 1 ? Math.max(0, Math.min(1, (l - m) / n)) : 0.5);
+    wmX = free(b.width - 2 * m - drag.w, e.clientX - b.left - drag.dx);
+    wmY = free(b.height - 2 * m - drag.h, e.clientY - b.top - drag.dy);
+    const mk = box.querySelector('.wm-mark');
+    if (mk) { mk.style.left = `calc(3% + ${wmX} * 94%)`; mk.style.top = `calc(3cqw + ${wmY} * (100% - 6cqw))`; mk.style.transform = `translate(${-wmX * 100}%,${-wmY * 100}%)`; }
+  };
+  box.addEventListener('pointermove', moveTo);
+  const endDrag = () => { if (!drag) return; drag = null; box.classList.remove('dragging'); sync(); };
+  box.addEventListener('pointerup', endDrag); box.addEventListener('pointercancel', endDrag);
   const wmWarn = el.querySelector('.wm-warn');
   el.querySelector('[data-wm-file]').onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = '';
@@ -813,9 +849,10 @@ async function galleryTab(el, d) {
         gallery_on: f.gallery_on.checked, gallery_download: f.gallery_download.checked, gallery_title: f.gallery_title.value,
         gallery_subtitle: f.gallery_subtitle.value, gallery_focus: f.gallery_focus ? +f.gallery_focus.value : 50, ...design,
         wm_on: f.wm_on.checked, wm_size: +f.wm_size.value, wm_opacity: +f.wm_opacity.value, wm_pos: wmPos,
+        wm_x: Math.round(wmX * 100), wm_y: Math.round(wmY * 100), wm_color: wmColor, wm_invert: f.wm_invert.checked,
         ...(cover ? { cover_photo_id: cover } : {}),
       } });
-      Object.assign(w, design, { wm_on: f.wm_on.checked ? 1 : 0, wm_size: +f.wm_size.value, wm_opacity: +f.wm_opacity.value, wm_pos: wmPos, gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, cover_photo_id: cover });
+      Object.assign(w, design, { wm_on: f.wm_on.checked ? 1 : 0, wm_size: +f.wm_size.value, wm_opacity: +f.wm_opacity.value, wm_pos: wmPos, wm_x: Math.round(wmX * 100), wm_y: Math.round(wmY * 100), wm_color: wmColor, wm_invert: f.wm_invert.checked ? 1 : 0, gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, cover_photo_id: cover });
       toast(f.gallery_on.checked ? 'Gallery saved and shared' : 'Gallery saved');
       el.querySelector('[data-open]').textContent = f.gallery_on.checked ? 'Open gallery' : 'Preview';
     } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }

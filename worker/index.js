@@ -630,10 +630,12 @@ async function updateWedding(req, env, user, id) {
   pick('gallery_size', ['regular', 'large']); pick('gallery_gap', ['airy', 'tight']);
   pick('gallery_layout', ['masonry', 'feature', 'duo', 'pair', 'offset', 'grid', 'portrait', 'mosaic', 'rows', 'editorial', 'story']); pick('gallery_corner', ['square', 'soft']); pick('wm_pos', ['br', 'bc', 'bl', 'mr', 'c', 'ml', 'tr', 'tc', 'tl']);
   if ('wm_size' in b) { sets.push('wm_size = ?'); vals.push(Math.max(4, Math.min(60, int(b.wm_size) || 18))); }
+  for (const k of ['wm_x', 'wm_y']) if (k in b) { sets.push(k + ' = ?'); vals.push(Math.max(-1, Math.min(100, Math.round(+b[k])))); }
+  if ('wm_color' in b) { sets.push('wm_color = ?'); vals.push(/^#[0-9a-f]{6}$/i.test(b.wm_color || '') ? b.wm_color.toLowerCase() : ''); }
   if ('wm_opacity' in b) { sets.push('wm_opacity = ?'); vals.push(Math.max(5, Math.min(100, int(b.wm_opacity) || 70))); }
   if ('kind' in b) { sets.push('kind = ?'); vals.push(str(b.kind, 40) || 'Wedding'); }
   if ('gallery_focus' in b) { sets.push('gallery_focus = ?'); vals.push(Math.max(0, Math.min(100, int(b.gallery_focus)))); }
-  for (const k of ['gallery_on', 'gallery_download', 'wm_on']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
+  for (const k of ['gallery_on', 'gallery_download', 'wm_on', 'wm_invert']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
   if (sets.length) await env.DB.prepare(`UPDATE weddings SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
   return json({ ok: true });
 }
@@ -857,7 +859,7 @@ async function servePhoto(req, env, user, id, kind, url) {
 // ---------- watermark: one transparent PNG logo per studio ----------
 // What a gallery or guest page needs to draw the watermark (w has the project's wm_* and the studio's watermark_v).
 function wmInfo(w) {
-  return { wm_on: w.wm_on && w.watermark_v ? 1 : 0, wm_src: w.watermark_v ? `/api/watermark/${w.studio_id}?v=${w.watermark_v}` : '', wm_size: w.wm_size, wm_pos: w.wm_pos, wm_opacity: w.wm_opacity };
+  return { wm_on: w.wm_on && w.watermark_v ? 1 : 0, wm_src: w.watermark_v ? `/api/watermark/${w.studio_id}?v=${w.watermark_v}` : '', wm_size: w.wm_size, wm_pos: w.wm_pos, wm_opacity: w.wm_opacity, wm_x: w.wm_x, wm_y: w.wm_y, wm_color: w.wm_color, wm_invert: w.wm_invert };
 }
 async function saveWatermark(req, env, user) {
   requirePhotographer(user);
@@ -992,7 +994,7 @@ async function reopenPicks(env, user, wid) {
 // ---------- guests ----------
 async function weddingByCode(env, code) {
   const w = await env.DB.prepare(
-    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, s.watermark_v, w.wm_on, w.wm_size, w.wm_pos, w.wm_opacity, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
+    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, s.watermark_v, w.wm_on, w.wm_size, w.wm_pos, w.wm_opacity, w.wm_x, w.wm_y, w.wm_color, w.wm_invert, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
       (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count
      FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.guest_code = ?`
   ).bind(String(code).toUpperCase()).first();
@@ -1009,7 +1011,7 @@ async function guestAccess(env, user, code) {
 }
 async function guestInfo(env, user, code) {
   const { w, a } = await guestAccess(env, user, code);
-  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, gallery_on: _g, gallery_download: _d, watermark_v: _v, wm_on: _o, wm_size: _z, wm_pos: _p, wm_opacity: _y, ...pub } = w;
+  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, gallery_on: _g, gallery_download: _d, watermark_v: _v, wm_on: _o, wm_size: _z, wm_pos: _p, wm_opacity: _y, wm_x: _x, wm_y: _yy, wm_color: _c, wm_invert: _n, ...pub } = w;
   return json({ ...pub, ...wmInfo(w), has_cover: !!cover_photo_id || w.photo_count > 0, guest_search: !!(w.guest_search && a.search), guest_download: !!(w.guest_download && a.download),
     gallery_link: a.view && w.gallery_on ? gallery_link : '' });
 }

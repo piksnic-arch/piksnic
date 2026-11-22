@@ -1092,7 +1092,19 @@ body.gal-c-none .gal-hero{padding:min(16vh,140px) 24px 70px}
 /* Watermark: logo laid over photos (src/app/watermark.js) */
 .gal-ph,.ph,.gq-ph,.wm-box{container-type:inline-size}
 .gq-ph{position:relative}
-.wm-mark{position:absolute;z-index:1;height:auto !important;object-fit:contain !important;pointer-events:none;user-select:none;opacity:1}
+.wm-mark{position:absolute;z-index:1;display:block;height:auto !important;pointer-events:none;user-select:none;line-height:0}
+.wm-mark img{display:block;width:100% !important;height:auto !important;object-fit:contain !important;opacity:1 !important;transform:none !important}
+.wm-tint img{visibility:hidden}
+.wm-box{cursor:grab;touch-action:none;user-select:none}
+.wm-box.dragging{cursor:grabbing}
+.wm-colors{display:flex;align-items:center;gap:7px;margin:4px 0 10px}
+.wm-colors button,.wm-custom{width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,255,255,.35);box-shadow:0 0 0 2px transparent;transition:box-shadow .2s}
+.wm-colors button.orig{font-size:10px;color:#fff;background:transparent}
+.wm-colors .on{box-shadow:0 0 0 2px #fff}
+.wm-custom{position:relative;overflow:hidden;cursor:pointer;background:conic-gradient(#f66,#fd6,#6d8,#6cf,#a7f,#f6c,#f66)}
+.wm-custom input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.wm-inv{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:2px 0 4px;cursor:pointer}
+.wm-inv small{font-size:11px}
 .gal-ph img.wm-mark,.ph img.wm-mark{cursor:inherit}
 .wm-set{margin:6px 0 4px}
 .wm-body{margin:4px 0 14px 0;padding:14px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(255,255,255,.03)}

@@ -1,28 +1,54 @@
 // Watermark: the studio's logo on every photo clients and guests see (an overlay on screen)
 // and burned into every photo they download (drawn in the browser before saving).
-// wm = { src, size (% of photo width), pos ('tl'…'br'), opacity (%) } or null.
+// wm = { src, size (% of photo width), x, y (0 = left/top edge … 1 = right/bottom edge, the logo always stays
+// inside the photo), opacity (%), color ('' = logo's own colours, or #rrggbb), invert (negative colours) } or null.
 export const WM_POS = ['tl', 'tc', 'tr', 'ml', 'c', 'mr', 'bl', 'bc', 'br'];
+// The 9 quick spots as x/y.
+export const posXY = (pos) => ({ x: pos[pos.length - 1] === 'l' ? 0 : pos.endsWith('r') ? 1 : 0.5, y: pos[0] === 't' ? 0 : pos[0] === 'b' ? 1 : 0.5 });
 
-export const wmFrom = (g) => (g && +g.wm_on && g.wm_src ? {
-  src: g.wm_src, size: Math.max(4, Math.min(60, +g.wm_size || 18)), pos: WM_POS.includes(g.wm_pos) ? g.wm_pos : 'br', opacity: Math.max(5, Math.min(100, +g.wm_opacity || 70)),
-} : null);
-
-// Where the logo sits, as fractions: x/y of the anchor and how the logo is shifted from it.
-const place = (pos) => ({ x: pos[pos.length - 1] === 'l' ? 0 : pos.endsWith('r') ? 1 : 0.5, y: pos[0] === 't' ? 0 : pos[0] === 'b' ? 1 : 0.5 });
+export const wmFrom = (g) => {
+  if (!(g && +g.wm_on && g.wm_src)) return null;
+  const pos = WM_POS.includes(g.wm_pos) ? g.wm_pos : 'br', p = posXY(pos);
+  const xy = (v, d) => (v === undefined || v === null || v === '' || +v < 0 ? d : Math.max(0, Math.min(1, +v / 100)));
+  return {
+    src: g.wm_src, size: Math.max(4, Math.min(60, +g.wm_size || 18)), x: xy(g.wm_x, p.x), y: xy(g.wm_y, p.y),
+    opacity: Math.max(5, Math.min(100, +g.wm_opacity || 70)), color: /^#[0-9a-f]{6}$/i.test(g.wm_color || '') ? g.wm_color : '', invert: !!+g.wm_invert,
+  };
+};
 const MARGIN = 3; // % of the photo width
+// Colour after the invert effect.
+const inv = (hex) => '#' + (0xffffff ^ parseInt(hex.slice(1), 16)).toString(16).padStart(6, '0');
 
-// The logo as an <img> laid over a photo tile (the tile must be position:relative).
+// The logo laid over a photo tile (the tile must be position:relative). With a colour, the logo's shape is
+// filled with that colour (its transparent parts stay transparent); invert turns dark into light and back.
 export function wmTag(wm) {
   if (!wm) return '';
-  const { x, y } = place(wm.pos);
-  const left = x === 0 ? `${MARGIN}%` : x === 1 ? `${100 - MARGIN}%` : '50%';
-  const top = y === 0 ? `${MARGIN}cqw` : y === 1 ? `calc(100% - ${MARGIN}cqw)` : '50%';
-  return `<img class="wm-mark" src="${wm.src}" alt="" draggable="false" style="width:${wm.size}%;left:${left};top:${top};opacity:${wm.opacity / 100};transform:translate(${-x * 100}%,${-y * 100}%)" />`;
+  const left = `calc(${MARGIN}% + ${wm.x} * ${100 - 2 * MARGIN}%)`, top = `calc(${MARGIN}cqw + ${wm.y} * (100% - ${2 * MARGIN}cqw))`;
+  const base = `width:${wm.size}%;left:${left};top:${top};opacity:${wm.opacity / 100};transform:translate(${-wm.x * 100}%,${-wm.y * 100}%)`;
+  if (wm.color) {
+    const c = wm.invert ? inv(wm.color) : wm.color, m = `url('${wm.src}') center/contain no-repeat`;
+    return `<span class="wm-mark wm-tint" style="${base};background:${c};-webkit-mask:${m};mask:${m}"><img src="${wm.src}" alt="" draggable="false" /></span>`;
+  }
+  return `<span class="wm-mark" style="${base}"><img src="${wm.src}" alt="" draggable="false"${wm.invert ? ' style="filter:invert(1)"' : ''} /></span>`;
 }
 
 const logos = new Map();
 const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const logoFor = (src) => { if (!logos.has(src)) logos.set(src, loadImg(src)); return logos.get(src); };
+// The logo with its colour and invert applied, keeping transparency.
+const styled = new Map();
+const styledLogo = (wm) => {
+  const key = `${wm.src}|${wm.color}|${wm.invert}`;
+  if (!styled.has(key)) styled.set(key, logoFor(wm.src).then((logo) => {
+    if (!wm.color && !wm.invert) return logo;
+    const c = document.createElement('canvas'); c.width = logo.naturalWidth; c.height = logo.naturalHeight;
+    const x = c.getContext('2d'); x.drawImage(logo, 0, 0);
+    if (wm.color) { x.globalCompositeOperation = 'source-in'; x.fillStyle = wm.invert ? inv(wm.color) : wm.color; x.fillRect(0, 0, c.width, c.height); }
+    else { const d = x.getImageData(0, 0, c.width, c.height), p = d.data; for (let i = 0; i < p.length; i += 4) { p[i] = 255 - p[i]; p[i + 1] = 255 - p[i + 1]; p[i + 2] = 255 - p[i + 2]; } x.putImageData(d, 0, 0); }
+    return c;
+  }));
+  return styled.get(key);
+};
 
 // A photo with the logo drawn in, as a JPEG blob.
 export async function wmBlob(url, wm) {
@@ -30,15 +56,15 @@ export async function wmBlob(url, wm) {
   if (!r.ok) throw new Error('Photo not available');
   const raw = await r.blob();
   if (!wm) return raw;
-  const [photo, logo] = await Promise.all([createImageBitmap(raw), logoFor(wm.src)]);
+  const [photo, logo] = await Promise.all([createImageBitmap(raw), styledLogo(wm)]);
   const c = document.createElement('canvas');
   c.width = photo.width; c.height = photo.height;
   const ctx = c.getContext('2d');
   ctx.drawImage(photo, 0, 0);
-  const w = (photo.width * wm.size) / 100, h = (w * logo.naturalHeight) / logo.naturalWidth, m = (photo.width * MARGIN) / 100;
-  const { x, y } = place(wm.pos);
+  const lw = logo.naturalWidth || logo.width, lh = logo.naturalHeight || logo.height;
+  const w = (photo.width * wm.size) / 100, h = (w * lh) / lw, m = (photo.width * MARGIN) / 100;
   ctx.globalAlpha = wm.opacity / 100;
-  ctx.drawImage(logo, x === 0 ? m : x === 1 ? c.width - m - w : (c.width - w) / 2, y === 0 ? m : y === 1 ? c.height - m - h : (c.height - h) / 2, w, h);
+  ctx.drawImage(logo, m + wm.x * (c.width - 2 * m - w), m + wm.y * (c.height - 2 * m - h), w, h);
   return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
 }
 
