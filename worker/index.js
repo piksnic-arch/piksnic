@@ -131,8 +131,17 @@ async function login(req, env) {
 }
 
 // A fresh photographer account filled with sample weddings, so anyone can try the app in one click.
-async function demo(env) {
+// Sample photos for the demo projects (files in public/demo, thumbnails in public/demo/t): [name, width, height].
+const DEMO_PHOTOS = {
+  'Sports event': [['marathon-1', 1600, 1067], ['marathon-5', 1067, 1600], ['marathon-2', 1600, 1067], ['marathon-3', 1600, 1067], ['marathon-4', 1600, 1067], ['marathon-6', 1600, 1067], ['marathon-7', 1600, 1067]],
+  Wedding: [['wedding-couple', 600, 900], ['wedding-pheras', 900, 675], ['wedding-haldi-joy', 900, 600], ['wedding-bride-veil', 600, 900], ['wedding-decor', 600, 900], ['wedding-haldi-family', 900, 714], ['wedding-mehndi-hand', 506, 900], ['wedding-bride-portrait', 600, 900]],
+  'Corporate event': [['summit-1', 1600, 1138], ['summit-2', 1600, 1200], ['summit-3', 1600, 1200], ['summit-4', 1600, 1067], ['summit-5', 1600, 1200], ['summit-6', 1600, 1200], ['summit-7', 1600, 1067]],
+};
+
+async function demo(req, env, user) {
   const db = env.DB;
+  // Same browser, same demo account: anything uploaded there is still there next time.
+  if (user?.role === 'photographer' && user.email?.endsWith('@demo.local')) return json({ ok: true, role: 'photographer' });
   const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   const s = await db.prepare("INSERT INTO studios (name, phone, upi_id) VALUES ('Demo Studio', '9800000000', 'demostudio@upi') RETURNING id").first();
   const { hash, salt } = await hashPassword(randomHex(16));
@@ -175,6 +184,19 @@ async function demo(env) {
       stmts.push(db.prepare('INSERT INTO tasks (wedding_id, crew_id, title, due_date) VALUES (?, ?, ?, ?)').bind(row.id, crew[c], title, day(w.status === 'shot' ? d : w.start + d)));
     }
     await db.batch(stmts);
+    let cover = null;
+    for (const [name, wd, ht] of DEMO_PHOTOS[w.kind] || []) {
+      const get = async (path) => { const r = await env.ASSETS.fetch(new URL(path, req.url)); return r.ok ? r.arrayBuffer() : null; };
+      const full = await get(`/demo/${name}.jpg`), thumb = await get(`/demo/t/${name}.jpg`);
+      if (!full || !thumb) continue;
+      const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, 0) RETURNING id').bind(row.id, `${name}.jpg`, wd, ht).first();
+      await db.batch([
+        db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', full),
+        db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumb),
+      ]);
+      cover ??= p.id;
+    }
+    if (cover) await db.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(cover, row.id).run();
   }
   return json({ ok: true, role: 'photographer' }, 201, { 'set-cookie': await startSession(env, u.id) });
 }
@@ -1093,7 +1115,7 @@ async function api(req, env, url) {
   if (p === '/signup' && m === 'POST') return signup(req, env);
   if (p === '/login' && m === 'POST') return login(req, env);
   if (p === '/logout' && m === 'POST') return logout(req, env);
-  if (p === '/demo' && m === 'POST') return demo(env);
+  if (p === '/demo' && m === 'POST') return demo(req, env, user);
   if ((r = p.match(/^\/watermark\/(\d+)$/)) && m === 'GET') return serveWatermark(env, +r[1]);
   if (p === '/studio/watermark' && m === 'POST') return saveWatermark(req, env, user);
   if (p === '/studio/watermark' && m === 'DELETE') return removeWatermark(env, user);

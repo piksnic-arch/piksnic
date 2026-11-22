@@ -115,7 +115,7 @@ export function landing(app, session, shared = false) {
     try {
       await api('/demo', { method: 'POST' });
       await loadSession();
-      toast('Welcome! This is a demo studio with sample weddings.');
+      toast('Welcome! This is a demo studio with sample projects.');
       go('/studio');
     } catch (ex) { toast(ex.message, 'bad'); e.target.disabled = false; e.target.textContent = 'Try the demo'; }
   });
