@@ -8,7 +8,7 @@ import {
 } from '../ui.js';
 import { go, logout, session, loadSession } from '../main.js';
 import { gridHtml, lightbox } from '../gallery.js';
-import { layoutHtml, LAYOUTS, LAYOUT_ICON } from '../layouts.js';
+import { layoutHtml, LAYOUTS } from '../layouts.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
@@ -657,6 +657,24 @@ const GOPTS = [
   ['gallery_corner', 'Corners', [['square', 'Square'], ['soft', 'Rounded']]],
 ];
 const GSWATCH = { ivory: '#fbfaf8', sand: '#f1ece4', noir: '#151514' };
+const LAYOUT_NOTE = {
+  masonry: 'Photos in their own shape, flowing in columns',
+  grid: 'Even squares, calm and tidy',
+  portrait: 'Even tall frames, great for people',
+  mosaic: 'Big and small photos mixed together',
+  rows: 'Full shapes, every row lined up',
+  editorial: 'Magazine rhythm of large and small',
+  story: 'One photo at a time, lots of space',
+};
+// Layout choice as big cards, each drawn small with this project's photos (grey shapes when there are none yet).
+function layoutCards(photos, current) {
+  const sample = photos.length ? photos.slice(0, 9)
+    : [[2, 3], [3, 2], [2, 3], [1, 1], [3, 2], [2, 3], [3, 2], [2, 3], [1, 1]].map(([width, height], id) => ({ id, width, height, fake: 1 }));
+  return `<div class="gs-cards">${LAYOUTS.map(([v, name]) => `<button type="button" data-k="gallery_layout" data-v="${v}" class="gs-card ${current === v ? 'on' : ''}" aria-label="${name} layout">
+    <span class="gs-card-pic">${layoutHtml(v, sample, { width: 168, cols: 3, gap: 3, phone: false, large: false,
+      fig: (p, i, style, cls) => `<figure class="gq-ph ${cls}" style="${style}">${p.fake ? '' : `<img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" />`}</figure>` })}</span>
+    <b>${name}</b><small>${LAYOUT_NOTE[v]}</small></button>`).join('')}</div>`;
+}
 
 async function galleryTab(el, d) {
   const w = d.wedding;
@@ -676,8 +694,8 @@ async function galleryTab(el, d) {
       ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as cover"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
         <label class="field"><span>Move the cover photo up or down</span><input type="range" name="gallery_focus" min="0" max="100" value="${w.gallery_focus ?? 50}" /></label>`
         : '<p class="muted small">Upload photos in the Photos tab first, then choose the cover here.</p>'}
-      <div class="gs-opts">${GOPTS.map(([k, l, opts]) => `<div class="gs-opt ${k === 'gallery_layout' ? 'wide' : ''}"><p class="label">${l}</p><div class="gs-seg ${k === 'gallery_layout' ? 'gs-lay' : ''}">${opts.map(([v, n]) =>
-        `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${k === 'gallery_layout' ? `<svg viewBox="0 0 22 16" aria-hidden="true">${LAYOUT_ICON[v]}</svg>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
+      <div class="gs-opts">${GOPTS.map(([k, l, opts]) => k === 'gallery_layout' ? `<div class="gs-opt wide"><p class="label">${l}</p>${layoutCards(d.photos, design[k])}</div>` : `<div class="gs-opt"><p class="label">${l}</p><div class="gs-seg">${opts.map(([v, n]) =>
+        `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
       <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
       <div class="ax"><p class="label">Access keys</p><div class="ax-list"><p class="muted small">Loading…</p></div>
         <div class="btns"><button type="button" class="btn sm ghost" data-ax-new="client">+ Host key</button><button type="button" class="btn sm ghost" data-ax-new="guest">+ Guest key</button></div></div>
