@@ -394,11 +394,21 @@ async function weddingsView(view) {
                 <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${clientLink(w)}`))}">WhatsApp</a>
                 <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a>`
               : `<span class="pj-dot">Not shared</span>${ps.length ? `<button class="btn sm ghost" data-sharenow="${w.id}">Share gallery</button>` : `<a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Upload photos</a>`}`}
+              ${ps.length ? `<button class="btn sm ghost" data-genkey="client" data-w="${w.id}">Generate Host Key</button><button class="btn sm ghost" data-genkey="guest" data-w="${w.id}">Generate Guest Key</button>` : ''}
               <a class="link small" href="/studio/weddings/${w.id}/gallery" data-link>Gallery design</a></div>
           </div></article>`;
       }).join('')}</div>` : `<p class="muted">${o.weddings.length ? 'No projects match.' : 'No projects yet. Add your first one.'}</p>`;
       wireStatus(list);
       list.querySelectorAll('[data-copylink]').forEach((b) => (b.onclick = () => copyText(b.dataset.copylink)));
+      list.querySelectorAll('[data-genkey]').forEach((b) => (b.onclick = async () => {
+        const w = wById[b.dataset.w], host = b.dataset.genkey === 'client';
+        const had = host ? w.client_key : w.guest_key;
+        if (had && !(await confirmBox(`Make a new ${host ? 'host' : 'guest'} key for ${w.couple}? The current ${host ? 'host' : 'guest'} key stops working.`, 'Generate key'))) return;
+        const r = await api(`/weddings/${w.id}/keys`, { method: 'POST', body: { role: b.dataset.genkey } });
+        if (host) w.client_key = r.key; else w.guest_key = r.key;
+        w.gallery_on = 1; draw();
+        showKey(w, host, r.key);
+      }));
       list.querySelectorAll('[data-sharenow]').forEach((b) => (b.onclick = async () => {
         const w = wById[b.dataset.sharenow];
         await api('/weddings/' + w.id, { method: 'PATCH', body: { gallery_on: true } });
@@ -477,6 +487,21 @@ async function weddingView(view, id, tab) {
   const el = view.querySelector('#tab');
   const fn = { overview: overviewTab, photos: photosTab, gallery: galleryTab, tasks: tasksTab, guests: guestsTab }[tab] || overviewTab;
   await fn(el, d);
+}
+
+// The new key with its shareable link, to copy or send.
+function showKey(w, host, key) {
+  const link = `${location.origin}/p/${w.gallery_token}`, k = fmtKey(key);
+  const msg = `${host ? 'Your photos' : 'Photos'} from ${w.couple}: ${link}\n${host ? 'Host' : 'Guest'} access key: ${k}`;
+  modal({
+    title: host ? 'Host key' : 'Guest key',
+    html: `<p class="muted">${host ? 'For the client or host. They open the link, choose “Client or host” and enter this key.' : 'For guests. They open the link, choose “Guest” and enter this key.'} It works only as a ${host ? 'host' : 'guest'} key.</p>
+      <p class="label">Access key</p><div class="linkbox"><input readonly value="${esc(k)}" aria-label="Access key" data-keyval /><button type="button" class="btn sm ghost" data-c="${esc(k)}">Copy key</button></div>
+      <p class="label">Shareable link</p><div class="linkbox"><input readonly value="${esc(link)}" aria-label="Shareable link" /><button type="button" class="btn sm ghost" data-c="${esc(link)}">Copy link</button></div>
+      <div class="btns"><button type="button" class="btn sm dark" data-c="${esc(msg)}">Copy link + key</button>
+      <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(host ? waLink(w.client_phone, msg) : 'https://wa.me/?text=' + encodeURIComponent(msg))}">WhatsApp</a></div>`,
+    onOpen: (d) => d.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => copyText(b.dataset.c))),
+  });
 }
 
 // Access keys are shown in groups of four (7KQ2-M9XA-4HPD); typing them with or without dashes works.

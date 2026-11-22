@@ -337,6 +337,24 @@ async function createLink(req, env, user, wid) {
   ).bind(wid, key, role, f.label, f.can_view, f.can_download, f.can_select, f.can_search, f.max_uses, f.expires_on, f.event_ids).first();
   return json(l, 201);
 }
+// "Generate Host Key" / "Generate Guest Key": a new secure key for this project and role, saved on the server.
+// The previous key of that role stops working (everyone who used it must enter the new one). Sharing turns on.
+async function generateKey(req, env, user, wid) {
+  const w = await ownWedding(env, user, wid);
+  const b = await body(req);
+  const role = b.role === 'client' ? 'client' : b.role === 'guest' ? 'guest' : '';
+  need(role, 400, 'Choose host or guest');
+  await ensureLinks(env, 'w.id = ?', wid);
+  const l = await env.DB.prepare('SELECT id FROM access_links WHERE wedding_id = ? AND role = ? ORDER BY revoked_at IS NOT NULL, id LIMIT 1').bind(wid, role).first();
+  const key = await freshKey(env);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE access_links SET key = ?, revoked_at = NULL, expires_on = CASE WHEN expires_on != '' AND expires_on < date('now') THEN '' ELSE expires_on END WHERE id = ?").bind(key, l.id),
+    env.DB.prepare("UPDATE access_visitors SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(l.id),
+    env.DB.prepare("UPDATE access_grants SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(l.id),
+    env.DB.prepare('UPDATE weddings SET gallery_on = 1 WHERE id = ?').bind(wid),
+  ]);
+  return json({ key, role, gallery_token: w.gallery_token }, 201);
+}
 async function freshKey(env) {
   let key = randomCode(12);
   for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM access_links WHERE key = ?').bind(key).first()); i++) key = randomCode(12);
@@ -1097,6 +1115,7 @@ async function api(req, env, url) {
   if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, viewer, r[1]);
   if (p === '/enter' && m === 'POST') return enterWithKey(req, env);
   if ((r = p.match(/^\/access-visitors\/(\d+)$/)) && m === 'PATCH') return updateVisitor(req, env, user, +r[1]);
+  if ((r = p.match(/^\/weddings\/(\d+)\/keys$/)) && m === 'POST') return generateKey(req, env, user, +r[1]);
   if ((r = p.match(/^\/weddings\/(\d+)\/access$/))) {
     if (m === 'GET') return listLinks(env, user, +r[1]);
     if (m === 'POST') return createLink(req, env, user, +r[1]);
