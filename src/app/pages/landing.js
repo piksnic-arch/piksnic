@@ -29,6 +29,7 @@ export function landing(app, session, shared = false) {
     cal: '<path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4"/><path d="M9 14.5l2 2 4-4"/>',
     bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
     chip: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/>',
+    brand: '<path d="M12 4a8 8 0 0 0 0 16c1.2 0 1.6-.8 1.6-1.6 0-1.1-.9-1.4-.9-2.4 0-.9.7-1.5 1.6-1.5H16a4 4 0 0 0 4-4C20 7.1 16.4 4 12 4z"/><circle cx="8" cy="11" r="1.1"/><circle cx="10.5" cy="7.8" r="1.1"/><circle cx="14.5" cy="7.8" r="1.1"/>',
     folder: '<path d="M4 7a1 1 0 0 1 1-1h4.5l2 2H19a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M8.5 13.5l2 2 4-4"/>',
   };
   const ic = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -57,11 +58,11 @@ export function landing(app, session, shared = false) {
     </div>
     <div class="lx-map">
       <svg class="lx-lines" viewBox="0 0 760 300" aria-hidden="true">
-        <path d="M240 30H256Q270 30 270 44V256Q270 270 256 270H240"/><path d="M222 110H270M222 190H270M270 150H292"/>
+        <path d="M240 20H256Q270 20 270 34V266Q270 280 256 280H240"/><path d="M222 85H270M214 150H292M222 215H270"/>
         <path d="M520 20H504Q490 20 490 34V266Q490 280 504 280H520"/><path d="M538 85H490M546 150H468M538 215H490"/>
       </svg>
       <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
-      ${chip('cloud', 'Cloud photo storage', 240, 30, 'l')}${chip('face', 'Face recognition', 222, 110, 'l')}${chip('chip', 'AI powered', 222, 190, 'l')}${chip('qr', 'QR sharing', 240, 270, 'l')}
+      ${chip('cloud', 'Cloud photo storage', 240, 20, 'l')}${chip('face', 'Face recognition', 222, 85, 'l')}${chip('brand', 'Custom branding', 214, 150, 'l')}${chip('chip', 'AI powered', 222, 215, 'l')}${chip('qr', 'QR sharing', 240, 280, 'l')}
       ${chip('gallery', 'Client galleries', 520, 20, 'r')}${chip('share', 'Photo sharing', 538, 85, 'r')}${chip('bell', 'Automated reminders', 546, 150, 'r')}${chip('heart', 'Favourites & picks', 538, 215, 'r')}${chip('cal', 'Event management', 520, 280, 'r')}
     </div>
     <a class="lx-scroll" href="#features" aria-label="See features"><span></span></a>
