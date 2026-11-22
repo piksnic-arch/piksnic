@@ -1,6 +1,7 @@
 // Guest page (/g/CODE): take a selfie, see only the photos you are in, download or share.
 import { api, esc, fmtRange, toast } from '../ui.js';
 import { gridHtml, lightbox, downloadAll } from '../gallery.js';
+import { wmFrom, wmTag, wmDownloads } from '../watermark.js';
 import { go } from '../main.js';
 
 let stream = null;
@@ -83,6 +84,7 @@ export async function guestPage(app, code) {
   const results = (r) => {
     const src = (p, kind) => `/api/photos/${p.id}/${kind}`;
     const dl = (p) => `/api/photos/${p.id}/full?download=1`;
+    const wm = wmFrom(w); // the studio's logo on every photo, if turned on
     const share = `https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple}'s wedding with one selfie: ${location.origin}/g/${code}`)}`;
     const track = (n) => api(`/g/${code}/downloaded`, { method: 'POST', body: { count: n } }).catch(() => {});
     app.innerHTML = `${header}<main class="guest wide">
@@ -90,20 +92,22 @@ export async function guestPage(app, code) {
         <div class="head-row"><div><h2 class="display">${r.photos.length ? `We found ${r.photos.length} photo${r.photos.length === 1 ? '' : 's'} of you` : 'No photos of you yet'}</h2>
           <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'The studio may still be uploading. Come back to this page later: we keep looking.'}</p></div>
           <div class="btns">${r.photos.length && w.guest_download ? '<button class="btn dark" data-all>Download all</button>' : ''}<button class="btn ghost" data-add>+ Add family member</button><a class="btn wa" target="_blank" rel="noopener" href="${share}">Share with family</a></div></div>
-        <div id="grid">${gridHtml(r.photos, src, (p) => `${w.guest_download ? `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>` : ''}${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
+        <div id="grid">${gridHtml(r.photos, src, (p) => `${wmTag(wm)}${w.guest_download ? `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>` : ''}${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
         <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>See the full wedding gallery</a> · ` : ''}<button class="link" data-reset>Take a new selfie</button></p>
       </section></main>`;
     app.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => {
-      lightbox(r.photos, +img.dataset.open, src, (p) => (w.guest_download ? `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>` : ''));
+      lightbox(r.photos, +img.dataset.open, src, (p) => (w.guest_download ? `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>` : ''), wm);
       document.querySelector('dialog.lightbox').addEventListener('click', (e) => { if (e.target.closest('[data-one]')) track(1); });
+      wmDownloads(document.querySelector('dialog.lightbox'), wm);
     }));
     app.querySelectorAll('.ph-dl').forEach((a) => a.addEventListener('click', () => track(1)));
+    if (app.querySelector('#grid')) wmDownloads(app.querySelector('#grid'), wm); // single downloads save the watermarked photo
     app.querySelector('[data-all]')?.addEventListener('click', async (e) => {
       const b = e.target;
       if (b.disabled) return;
       b.disabled = true;
       try {
-        await downloadAll(r.photos.map(dl), (n, total) => { b.textContent = n < total ? `Preparing ${n}/${total}` : 'Download all'; }, 'my-photos');
+        await downloadAll(r.photos.map(dl), (n, total) => { b.textContent = n < total ? `Preparing ${n}/${total}` : 'Download all'; }, 'my-photos', wm);
         track(r.photos.length); toast('Download ready. Check your Downloads.');
       } catch { toast('The download stopped. Please try again.'); }
       finally { b.disabled = false; b.textContent = 'Download all'; }

@@ -4,6 +4,7 @@
 import { api, esc, fmtRange, toast, copyText, logoHtml } from '../ui.js';
 import { downloadAll } from '../gallery.js';
 import { layoutHtml, LAYOUT_IDS } from '../layouts.js';
+import { wmFrom, wmTag, wmBlob, wmDownloads } from '../watermark.js';
 import { go, session } from '../main.js';
 import { landing } from './landing.js';
 
@@ -33,7 +34,7 @@ export async function galleryPage(app, token) {
   }
   // Design preview from the photographer's Gallery tab: ?d_cover=split&d_font=classic… (changes only this view)
   const q = new URLSearchParams(location.search);
-  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'layout', 'corner', 'title', 'subtitle']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
+  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'layout', 'corner', 'title', 'subtitle', 'wm_on', 'wm_size', 'wm_pos', 'wm_opacity']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
   if (q.has('d_focus')) g.focus = +q.get('d_focus');
   if (q.has('d_cover_id') && g.photos.some((p) => p.id === +q.get('d_cover_id'))) g.cover_id = +q.get('d_cover_id');
   if (q.has('embed')) g.preview = false;
@@ -49,7 +50,8 @@ export async function galleryPage(app, token) {
   let sent = !!g.picks_sent;
   const sendLabel = () => (sent ? 'Favourites sent' : `Send ${favs.size || ''} favourites to ${g.studio}`.replace('  ', ' '));
   const sub = g.subtitle || fmtRange(g.start_date, g.end_date);
-  const cover = g.photos.find((p) => p.id === g.cover_id);
+  const cover = g.cover === 'none' ? null : g.photos.find((p) => p.id === g.cover_id);
+  const wm = wmFrom(g); // the studio's logo on every photo, if turned on for this gallery
   let section = 'all';
   const tabs = [['all', 'All photos'], ...g.sections.map((s) => [String(s.id), s.name])];
   const shown = () => g.photos.filter((p) => section === 'all' || (section === 'fav' ? favs.has(p.id) : String(p.event_id) === section));
@@ -111,7 +113,7 @@ export async function galleryPage(app, token) {
       width: drawnW, cols, gap: parseFloat(getComputedStyle(grid).columnGap) || 0, phone: innerWidth < 640, large, maxH: innerHeight * 0.86,
       fig: (p, i, style, cls) => `
       <figure class="gal-ph ${cls} ${favs.has(p.id) ? 'faved' : ''}" style="${style}" data-i="${i}">
-        <img src="${src(p, 'thumb')}" alt="Photo ${i + 1}" loading="lazy" decoding="async" />
+        <img src="${src(p, 'thumb')}" alt="Photo ${i + 1}" loading="lazy" decoding="async" />${wmTag(wm)}
         <div class="gal-ph-acts">
           <button data-heart="${p.id}" aria-label="Favourite" aria-pressed="${favs.has(p.id)}">${ICON.heart}</button>
           ${g.download ? `<a href="${dl(p)}" download aria-label="Download">${ICON.down}</a>` : ''}
@@ -164,7 +166,7 @@ export async function galleryPage(app, token) {
     const btn = app.querySelector('[data-act=download]');
     toast(ps.length > 1 ? `Preparing ${ps.length} photos as one zip file…` : 'Downloading…');
     try {
-      await downloadAll(ps.map(dl), (n, t) => { if (t > 1) btn.dataset.tip = n < t ? `Preparing ${n}/${t}` : 'Download'; }, (g.title || 'photos').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'photos');
+      await downloadAll(ps.map(dl), (n, t) => { if (t > 1) btn.dataset.tip = n < t ? `Preparing ${n}/${t}` : 'Download'; }, (g.title || 'photos').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'photos', wm);
       if (ps.length > 1) toast('Download ready. Check your Downloads.');
     } catch { toast('The download stopped. Please check your connection and try again.'); }
     finally { busy = false; btn.dataset.tip = 'Download'; }
@@ -200,7 +202,8 @@ export async function galleryPage(app, token) {
   const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (colCount() !== cols || (layout !== 'masonry' && Math.abs(grid.clientWidth - drawnW) > 8)) draw(); }, 120); };
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('resize', onResize);
-  cleanup = () => { removeEventListener('scroll', onScroll); removeEventListener('resize', onResize); io.disconnect(); cleanup = null; };
+  const offWm = wmDownloads(document.body, wm); // single downloads (tiles and viewer) save the watermarked photo
+  cleanup = () => { offWm(); removeEventListener('scroll', onScroll); removeEventListener('resize', onResize); io.disconnect(); cleanup = null; };
   window.addEventListener('popstate', () => cleanup?.(), { once: true });
   draw();
 
@@ -230,7 +233,9 @@ export async function galleryPage(app, token) {
       i = (k + ps.length) % ps.length;
       const p = ps[i], nextImg = imgs[1 - front];
       nextImg.onload = () => { nextImg.classList.add('on'); imgs[front].classList.remove('on'); front = 1 - front; };
-      nextImg.src = src(p, 'full');
+      if (wm) { // the large photo is shown with the logo drawn in
+        const want = p.id; wmBlob(src(p, 'full'), wm).then((bl) => { if (ps[i].id === want) { URL.revokeObjectURL(nextImg.dataset.u || ''); nextImg.dataset.u = nextImg.src = URL.createObjectURL(bl); } }).catch(() => {});
+      } else nextImg.src = src(p, 'full');
       d.querySelector('.gv-count').textContent = `${i + 1} / ${ps.length}`;
       const hb = d.querySelector('[data-v=heart]');
       hb.classList.toggle('on', favs.has(p.id)); hb.setAttribute('aria-pressed', favs.has(p.id));

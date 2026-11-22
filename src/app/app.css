@@ -215,7 +215,7 @@ a.row:hover{background:rgba(0,0,0,.025)}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
 .ph{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:var(--sand)}
 .ph img{width:100%;height:100%;object-fit:cover;cursor:zoom-in;transition:transform .4s}
-.ph:hover img{transform:scale(1.03)}
+.ph:hover img:not(.wm-mark){transform:scale(1.03)}
 .ph.picked{outline:3px solid var(--maroon);outline-offset:-3px}
 .heart{position:absolute;top:6px;right:6px;width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.85);color:#bbb;font-size:17px;display:grid;place-items:center;line-height:1}
 .heart.on{background:var(--maroon);color:#fff}
@@ -1081,3 +1081,37 @@ body.gal-r-soft .gal-ph{border-radius:12px;transform:translateZ(0)}
 .lay.lay-blocks{display:flex;flex-direction:column;gap:var(--lg)}
 .lay .lay-block{display:grid;gap:var(--lg);width:100%}
 .lay .lay-block>*{width:100%;height:100%;min-height:0}
+
+/* No cover photo: the gallery opens on its name */
+body.gal-c-none .gal-cover{display:none}
+body.gal-c-none .gal-hero{padding:min(16vh,140px) 24px 70px}
+.gq-c-none .gq-hero{grid-template-rows:none;padding-top:22px}
+.gq-c-none .gq-cover{display:none}
+.gs-coverpick.off{display:none}
+
+/* Watermark: logo laid over photos (src/app/watermark.js) */
+.gal-ph,.ph,.gq-ph,.wm-box{container-type:inline-size}
+.gq-ph{position:relative}
+.wm-mark{position:absolute;z-index:1;height:auto !important;object-fit:contain !important;pointer-events:none;user-select:none;opacity:1}
+.gal-ph img.wm-mark,.ph img.wm-mark{cursor:inherit}
+.wm-set{margin:6px 0 4px}
+.wm-body{margin:4px 0 14px 0;padding:14px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(255,255,255,.03)}
+.wm-body.off{display:none}
+.wm-logo{display:flex;gap:14px;align-items:center;margin-bottom:12px}
+.wm-logo small{display:block;margin-top:4px;font-size:11.5px}
+.wm-warn{color:#f3c98b}
+.wm-chip{flex:none;width:92px;height:58px;border-radius:8px;display:grid;place-items:center;overflow:hidden;background:repeating-conic-gradient(rgba(255,255,255,.16) 0 25%,rgba(255,255,255,.05) 0 50%) 0 0/12px 12px;border:1px solid rgba(255,255,255,.18)}
+.wm-chip img{max-width:84%;max-height:80%;object-fit:contain}
+.wm-chip span{font-size:10.5px;color:rgba(255,255,255,.6)}
+.wm-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+.wm-ctrls .field span em{font-style:normal;opacity:.7;margin-left:4px}
+.wm-pos{display:grid;grid-template-columns:repeat(3,30px);gap:5px;margin-top:4px}
+.wm-pos button{width:30px;height:24px;border-radius:5px;border:1px solid rgba(255,255,255,.2);display:grid;place-items:center}
+.wm-pos button i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.4)}
+.wm-pos button.on{border-color:#fff;background:rgba(255,255,255,.14)}
+.wm-pos button.on i{background:#fff}
+.wm-prev small{display:block;margin-top:6px;font-size:11px}
+.wm-box{position:relative;margin:0;aspect-ratio:3/2;border-radius:8px;overflow:hidden;background:rgba(255,255,255,.08)}
+.wm-box>img:first-child{width:100%;height:100%;object-fit:cover;display:block}
+.wm-hint{position:absolute;inset:auto 0 10px;text-align:center;font-size:11px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+@media (max-width:640px){.wm-grid{grid-template-columns:1fr}}

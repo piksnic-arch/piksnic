@@ -186,7 +186,7 @@ async function logout(req, env) {
 
 async function me(user, env) {
   if (!user) return json({ user: null });
-  const studio = user.studio_id ? await env.DB.prepare('SELECT id, name, phone, upi_id, email, city, address, website, gstin, guest_search, guest_download, invite_message, storage_gb FROM studios WHERE id = ?').bind(user.studio_id).first() : null;
+  const studio = user.studio_id ? await env.DB.prepare('SELECT id, name, phone, upi_id, email, city, address, website, gstin, guest_search, guest_download, invite_message, storage_gb, watermark_v FROM studios WHERE id = ?').bind(user.studio_id).first() : null;
   return json({ user, studio });
 }
 
@@ -626,12 +626,14 @@ async function updateWedding(req, env, user, id) {
   if ('gallery_subtitle' in b) { sets.push('gallery_subtitle = ?'); vals.push(str(b.gallery_subtitle, 80)); }
   if ('gallery_style' in b) { sets.push('gallery_style = ?'); vals.push(['ivory', 'sand', 'noir'].includes(b.gallery_style) ? b.gallery_style : 'ivory'); }
   const pick = (k, opts) => { if (k in b) { sets.push(k + ' = ?'); vals.push(opts.includes(b[k]) ? b[k] : opts[0]); } };
-  pick('gallery_cover', ['inset', 'full', 'split']); pick('gallery_font', ['modern', 'classic']);
+  pick('gallery_cover', ['inset', 'full', 'split', 'none']); pick('gallery_font', ['modern', 'classic']);
   pick('gallery_size', ['regular', 'large']); pick('gallery_gap', ['airy', 'tight']);
-  pick('gallery_layout', ['masonry', 'feature', 'duo', 'pair', 'offset', 'grid', 'portrait', 'mosaic', 'rows', 'editorial', 'story']); pick('gallery_corner', ['square', 'soft']);
+  pick('gallery_layout', ['masonry', 'feature', 'duo', 'pair', 'offset', 'grid', 'portrait', 'mosaic', 'rows', 'editorial', 'story']); pick('gallery_corner', ['square', 'soft']); pick('wm_pos', ['br', 'bc', 'bl', 'mr', 'c', 'ml', 'tr', 'tc', 'tl']);
+  if ('wm_size' in b) { sets.push('wm_size = ?'); vals.push(Math.max(4, Math.min(60, int(b.wm_size) || 18))); }
+  if ('wm_opacity' in b) { sets.push('wm_opacity = ?'); vals.push(Math.max(5, Math.min(100, int(b.wm_opacity) || 70))); }
   if ('kind' in b) { sets.push('kind = ?'); vals.push(str(b.kind, 40) || 'Wedding'); }
   if ('gallery_focus' in b) { sets.push('gallery_focus = ?'); vals.push(Math.max(0, Math.min(100, int(b.gallery_focus)))); }
-  for (const k of ['gallery_on', 'gallery_download']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
+  for (const k of ['gallery_on', 'gallery_download', 'wm_on']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
   if (sets.length) await env.DB.prepare(`UPDATE weddings SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
   return json({ ok: true });
 }
@@ -852,11 +854,37 @@ async function servePhoto(req, env, user, id, kind, url) {
   return new Response(toBytes(b.data), { headers });
 }
 
+// ---------- watermark: one transparent PNG logo per studio ----------
+// What a gallery or guest page needs to draw the watermark (w has the project's wm_* and the studio's watermark_v).
+function wmInfo(w) {
+  return { wm_on: w.wm_on && w.watermark_v ? 1 : 0, wm_src: w.watermark_v ? `/api/watermark/${w.studio_id}?v=${w.watermark_v}` : '', wm_size: w.wm_size, wm_pos: w.wm_pos, wm_opacity: w.wm_opacity };
+}
+async function saveWatermark(req, env, user) {
+  requirePhotographer(user);
+  const buf = await req.arrayBuffer();
+  const sig = new Uint8Array(buf.slice(0, 8));
+  need(buf.byteLength > 0 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((x, i) => sig[i] === x), 400, 'Please choose a PNG file');
+  need(buf.byteLength <= 2 * 1024 * 1024, 400, 'The logo must be 2 MB or smaller');
+  await env.DB.prepare('UPDATE studios SET watermark = ?, watermark_v = watermark_v + 1 WHERE id = ?').bind(buf, user.studio_id).run();
+  const s = await env.DB.prepare('SELECT watermark_v FROM studios WHERE id = ?').bind(user.studio_id).first();
+  return json({ watermark_v: s.watermark_v });
+}
+async function removeWatermark(env, user) {
+  requirePhotographer(user);
+  await env.DB.prepare('UPDATE studios SET watermark = NULL, watermark_v = 0 WHERE id = ?').bind(user.studio_id).run();
+  return json({ watermark_v: 0 });
+}
+async function serveWatermark(env, sid) {
+  const s = await env.DB.prepare('SELECT watermark FROM studios WHERE id = ?').bind(sid).first();
+  need(s && s.watermark, 404, 'Not found');
+  return new Response(toBytes(s.watermark), { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' } });
+}
+
 // ---------- shareable gallery (/p/<token>) ----------
 async function galleryView(env, user, token) {
   need(/^[a-f0-9]{24}$/.test(token), 404, 'Gallery not found');
   const w = await env.DB.prepare(
-    `SELECT w.*, s.name AS studio, s.website AS studio_website, s.phone AS studio_phone FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.gallery_token = ?`
+    `SELECT w.*, s.name AS studio, s.website AS studio_website, s.phone AS studio_phone, s.watermark_v FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.gallery_token = ?`
   ).bind(token).first();
   need(w, 404, 'Gallery not found');
   need(user, 401, 'This gallery is private. Please log in to see it.');
@@ -874,6 +902,7 @@ async function galleryView(env, user, token) {
   return json({
     title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
     studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, layout: w.gallery_layout, corner: w.gallery_corner, kind: w.kind,
+    ...wmInfo(w),
     download: !!w.gallery_download && (a.owner || a.download),
     cover_id: coverId, shared: !!w.gallery_on, preview: a.owner && !w.gallery_on,
     sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,
@@ -963,7 +992,7 @@ async function reopenPicks(env, user, wid) {
 // ---------- guests ----------
 async function weddingByCode(env, code) {
   const w = await env.DB.prepare(
-    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
+    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, s.watermark_v, w.wm_on, w.wm_size, w.wm_pos, w.wm_opacity, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
       (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count
      FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.guest_code = ?`
   ).bind(String(code).toUpperCase()).first();
@@ -980,8 +1009,8 @@ async function guestAccess(env, user, code) {
 }
 async function guestInfo(env, user, code) {
   const { w, a } = await guestAccess(env, user, code);
-  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, gallery_on: _g, gallery_download: _d, ...pub } = w;
-  return json({ ...pub, has_cover: !!cover_photo_id || w.photo_count > 0, guest_search: !!(w.guest_search && a.search), guest_download: !!(w.guest_download && a.download),
+  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, gallery_on: _g, gallery_download: _d, watermark_v: _v, wm_on: _o, wm_size: _z, wm_pos: _p, wm_opacity: _y, ...pub } = w;
+  return json({ ...pub, ...wmInfo(w), has_cover: !!cover_photo_id || w.photo_count > 0, guest_search: !!(w.guest_search && a.search), guest_download: !!(w.guest_download && a.download),
     gallery_link: a.view && w.gallery_on ? gallery_link : '' });
 }
 async function guestCover(env, user, code) {
@@ -1062,6 +1091,9 @@ async function api(req, env, url) {
   if (p === '/login' && m === 'POST') return login(req, env);
   if (p === '/logout' && m === 'POST') return logout(req, env);
   if (p === '/demo' && m === 'POST') return demo(env);
+  if ((r = p.match(/^\/watermark\/(\d+)$/)) && m === 'GET') return serveWatermark(env, +r[1]);
+  if (p === '/studio/watermark' && m === 'POST') return saveWatermark(req, env, user);
+  if (p === '/studio/watermark' && m === 'DELETE') return removeWatermark(env, user);
   if (p === '/me' && m === 'GET') return me(user, env);
   if ((r = p.match(/^\/invite\/([a-f0-9]{32})$/))) {
     if (m === 'GET') { const w = await readInvite(env, r[1]); return json({ ...w, taken: !!w.client_user_id }); }

@@ -9,6 +9,7 @@ import {
 import { go, logout, session, loadSession } from '../main.js';
 import { gridHtml, lightbox } from '../gallery.js';
 import { layoutHtml, LAYOUTS } from '../layouts.js';
+import { wmFrom, wmTag, WM_POS } from '../watermark.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
@@ -649,7 +650,7 @@ async function photosTab(el, d) {
 // ---------- Gallery: what the couple, guests and anyone with the link see ----------
 const GOPTS = [
   ['gallery_layout', 'Layout', LAYOUTS],
-  ['gallery_cover', 'Cover', [['inset', 'Inset'], ['full', 'Full screen'], ['split', 'Split']]],
+  ['gallery_cover', 'Cover', [['inset', 'Inset'], ['full', 'Full screen'], ['split', 'Split'], ['none', 'No cover']]],
   ['gallery_font', 'Typography', [['modern', 'Modern'], ['classic', 'Classic']]],
   ['gallery_style', 'Colour', [['ivory', 'Light'], ['sand', 'Sand'], ['noir', 'Dark']]],
   ['gallery_size', 'Photo size', [['regular', 'Regular'], ['large', 'Large']]],
@@ -694,12 +695,28 @@ async function galleryTab(el, d) {
         <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${link}`))}">WhatsApp</a></div>
       ${field('Gallery name', 'gallery_title', { value: w.gallery_title || '', placeholder: w.couple })}
       ${field('Line under the name', 'gallery_subtitle', { value: w.gallery_subtitle || '', placeholder: fmtRange(w.start_date, w.end_date) || 'December 3rd, 2026' })}
-      <p class="label">Cover photo</p>
+      <div class="gs-coverpick ${design.gallery_cover === 'none' ? 'off' : ''}"><p class="label">Cover photo</p>
       ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as cover"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
         <label class="field"><span>Move the cover photo up or down</span><input type="range" name="gallery_focus" min="0" max="100" value="${w.gallery_focus ?? 50}" /></label>`
-        : '<p class="muted small">Upload photos in the Photos tab first, then choose the cover here.</p>'}
+        : '<p class="muted small">Upload photos in the Photos tab first, then choose the cover here.</p>'}</div>
       <div class="gs-opts">${GOPTS.map(([k, l, opts]) => k === 'gallery_layout' ? `<div class="gs-opt wide"><p class="label">${l}</p>${layoutCards(d.photos, design[k])}</div>` : `<div class="gs-opt"><p class="label">${l}</p><div class="gs-seg">${opts.map(([v, n]) =>
         `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
+      <div class="wm-set">
+        <label class="switch"><input type="checkbox" name="wm_on" ${w.wm_on ? 'checked' : ''} /><i></i><span><b>Watermark</b><small>Your logo on every photo clients and guests see and download. Your originals stay clean.</small></span></label>
+        <div class="wm-body ${w.wm_on ? '' : 'off'}">
+          <div class="wm-logo"><span class="wm-chip"></span>
+            <div><div class="btns"><label class="btn sm ghost">Upload logo<input type="file" accept="image/png" data-wm-file hidden /></label><button type="button" class="btn sm ghost" data-wm-del>Remove</button></div>
+            <small class="muted">Transparent PNG, up to 2 MB. Used for all your projects.</small><small class="wm-warn"></small></div></div>
+          <div class="wm-grid">
+            <div class="wm-ctrls">
+              <label class="field"><span>Size <em data-wm-out="size"></em></span><input type="range" name="wm_size" min="4" max="60" value="${w.wm_size ?? 18}" /></label>
+              <label class="field"><span>Opacity <em data-wm-out="opacity"></em></span><input type="range" name="wm_opacity" min="5" max="100" value="${w.wm_opacity ?? 70}" /></label>
+              <p class="label">Position</p><div class="wm-pos" role="radiogroup" aria-label="Watermark position">${WM_POS.map((v) => `<button type="button" data-wm-pos="${v}" class="${(w.wm_pos || 'br') === v ? 'on' : ''}" aria-label="${v}"><i></i></button>`).join('')}</div>
+            </div>
+            <div class="wm-prev"><figure class="wm-box"></figure><small class="muted">Watermark preview</small></div>
+          </div>
+        </div>
+      </div>
       <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
       <div class="ax"><p class="label">Access keys</p><div class="ax-list"><p class="muted small">Loading…</p></div>
         <div class="btns"><button type="button" class="btn sm ghost" data-ax-new="client">+ Host key</button><button type="button" class="btn sm ghost" data-ax-new="guest">+ Guest key</button></div></div>
@@ -718,11 +735,28 @@ async function galleryTab(el, d) {
     const q = new URLSearchParams({ embed: '1', d_title: f.gallery_title.value.trim(), d_subtitle: f.gallery_subtitle.value.trim(), d_focus: f.gallery_focus?.value ?? 50 });
     GOPTS.forEach(([k]) => q.set('d_' + k.replace('gallery_', ''), design[k]));
     if (cover) q.set('d_cover_id', cover);
+    q.set('d_wm_on', f.wm_on.checked ? 1 : 0); q.set('d_wm_size', f.wm_size.value); q.set('d_wm_opacity', f.wm_opacity.value); q.set('d_wm_pos', wmPos);
     return `/p/${w.gallery_token}?${q}`;
   };
   const thumbs = d.photos.slice(0, 12);
+  // Watermark: the studio's logo (one for all projects) with this project's size, position and opacity.
+  let wmPos = w.wm_pos || 'br';
+  const wmSrc = () => (session.studio?.watermark_v ? `/api/watermark/${session.studio.id}?v=${session.studio.watermark_v}` : '');
+  const wmNow = () => wmFrom({ wm_on: f.wm_on.checked ? 1 : 0, wm_src: wmSrc(), wm_size: f.wm_size.value, wm_pos: wmPos, wm_opacity: f.wm_opacity.value });
+  const syncWm = () => {
+    const s = wmSrc(), wm = wmNow(), sample = d.photos.find((p) => p.id === cover) || d.photos[0];
+    el.querySelector('.wm-body').classList.toggle('off', !f.wm_on.checked);
+    el.querySelector('.wm-chip').innerHTML = s ? `<img src="${s}" alt="Your logo" />` : '<span>No logo yet</span>';
+    el.querySelector('[data-wm-del]').hidden = !s;
+    el.querySelector('[data-wm-out=size]').textContent = f.wm_size.value + '%';
+    el.querySelector('[data-wm-out=opacity]').textContent = f.wm_opacity.value + '%';
+    el.querySelector('.wm-box').innerHTML = (sample ? `<img src="${photoSrc(sample, 'thumb')}" alt="" />` : '<i></i>')
+      + (wm ? wmTag(wm) : s ? '' : '<span class="wm-hint">Upload your logo to see it here</span>');
+    return wm;
+  };
   const sync = () => {
     el.querySelector('.gs-link').classList.toggle('off', !f.gallery_on.checked);
+    const wmLive = syncWm();
     q.className = `gq gal-${design.gallery_style} gq-c-${design.gallery_cover} gq-f-${design.gallery_font} gq-s-${design.gallery_size} gq-g-${design.gallery_gap} gq-r-${design.gallery_corner}`;
     const title = f.gallery_title.value.trim() || w.couple;
     q.querySelector('.gq-text b').textContent = title; q.querySelector('.gq-bar b').textContent = title;
@@ -732,8 +766,9 @@ async function galleryTab(el, d) {
     // The chosen layout drawn small, with this project's photos.
     gq.innerHTML = thumbs.length ? layoutHtml(design.gallery_layout, thumbs, {
       width: gq.clientWidth - 2 * (parseFloat(getComputedStyle(q).getPropertyValue('--gg')) || 0), cols, gap: parseFloat(getComputedStyle(q).getPropertyValue('--gg')) || 0, phone: false, large: design.gallery_size === 'large',
-      fig: (p, i, style, cls) => `<figure class="gq-ph ${cls}" style="${style}"><img src="${photoSrc(p, 'thumb')}" alt="" /></figure>`,
+      fig: (p, i, style, cls) => `<figure class="gq-ph ${cls}" style="${style}"><img src="${photoSrc(p, 'thumb')}" alt="" />${wmTag(wmLive)}</figure>`,
     }) : [...Array(cols)].map(() => '<div><i></i><i></i></div>').join('');
+    el.querySelector('.gs-coverpick').classList.toggle('off', design.gallery_cover === 'none');
     el.querySelector('[data-full]').href = previewUrl();
   };
   f.addEventListener('input', sync);
@@ -744,6 +779,32 @@ async function galleryTab(el, d) {
   }));
   el.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = () => { cover = +b.dataset.cover; el.querySelectorAll('[data-cover]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
   el.querySelector('[data-copy]').onclick = () => copyText(link);
+  el.querySelectorAll('[data-wm-pos]').forEach((b) => (b.onclick = () => { wmPos = b.dataset.wmPos; el.querySelectorAll('[data-wm-pos]').forEach((x) => x.classList.toggle('on', x === b)); sync(); }));
+  const wmWarn = el.querySelector('.wm-warn');
+  el.querySelector('[data-wm-file]').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    wmWarn.textContent = '';
+    if (file.type !== 'image/png') { wmWarn.textContent = 'Please choose a PNG file.'; return; }
+    if (file.size > 2 * 1024 * 1024) { wmWarn.textContent = 'The logo must be 2 MB or smaller.'; return; }
+    try {
+      const r = await fetch('/api/studio/watermark', { method: 'POST', headers: { 'content-type': 'image/png' }, body: file, credentials: 'same-origin' });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload failed');
+      session.studio.watermark_v = j.watermark_v;
+      if (!f.wm_on.checked) f.wm_on.checked = true;
+      // Tell the photographer when the logo has no see-through background.
+      const im = await createImageBitmap(file), c = document.createElement('canvas'); c.width = Math.min(im.width, 200); c.height = Math.max(1, Math.round((im.height * c.width) / im.width));
+      const cx = c.getContext('2d'); cx.drawImage(im, 0, 0, c.width, c.height);
+      const px = cx.getImageData(0, 0, c.width, c.height).data; let clear = false; for (let k = 3; k < px.length; k += 4) if (px[k] < 250) { clear = true; break; }
+      if (!clear) wmWarn.textContent = 'This logo has no transparent background, so it will show as a box. A transparent PNG looks best.';
+      toast('Logo uploaded. Save the gallery to apply it.');
+      sync();
+    } catch (ex) { wmWarn.textContent = ex.message; }
+  };
+  el.querySelector('[data-wm-del]').onclick = async () => {
+    await api('/studio/watermark', { method: 'DELETE' });
+    session.studio.watermark_v = 0; f.wm_on.checked = false; wmWarn.textContent = ''; toast('Logo removed'); sync();
+  };
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = f.querySelector('.form-error'), btn = f.querySelector('[type=submit]');
@@ -752,9 +813,10 @@ async function galleryTab(el, d) {
       await api('/weddings/' + w.id, { method: 'PATCH', body: {
         gallery_on: f.gallery_on.checked, gallery_download: f.gallery_download.checked, gallery_title: f.gallery_title.value,
         gallery_subtitle: f.gallery_subtitle.value, gallery_focus: f.gallery_focus ? +f.gallery_focus.value : 50, ...design,
+        wm_on: f.wm_on.checked, wm_size: +f.wm_size.value, wm_opacity: +f.wm_opacity.value, wm_pos: wmPos,
         ...(cover ? { cover_photo_id: cover } : {}),
       } });
-      Object.assign(w, design, { gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, cover_photo_id: cover });
+      Object.assign(w, design, { wm_on: f.wm_on.checked ? 1 : 0, wm_size: +f.wm_size.value, wm_opacity: +f.wm_opacity.value, wm_pos: wmPos, gallery_on: f.gallery_on.checked ? 1 : 0, gallery_download: f.gallery_download.checked ? 1 : 0, cover_photo_id: cover });
       toast(f.gallery_on.checked ? 'Gallery saved and shared' : 'Gallery saved');
       el.querySelector('[data-open]').textContent = f.gallery_on.checked ? 'Open gallery' : 'Preview';
     } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }

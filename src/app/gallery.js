@@ -1,5 +1,6 @@
 // Photo grid + full-screen viewer shared by the studio, couple and guest pages.
 import { esc } from './ui.js';
+import { wmBytes, wmBlob, saveBlob } from './watermark.js';
 
 // photos: [{id, …}], src(photo, 'thumb'|'full') → url, overlay(photo) → html for buttons on the tile.
 export function gridHtml(photos, src, overlay = () => '') {
@@ -11,7 +12,7 @@ export function gridHtml(photos, src, overlay = () => '') {
     </figure>`).join('')}</div>`;
 }
 
-export function lightbox(photos, start, src, actions = () => '') {
+export function lightbox(photos, start, src, actions = () => '', wm = null) {
   let i = start;
   const d = document.createElement('dialog');
   d.className = 'lightbox';
@@ -23,6 +24,10 @@ export function lightbox(photos, start, src, actions = () => '') {
       <button class="lb-prev" data-lb="prev" aria-label="Previous">‹</button>
       <button class="lb-next" data-lb="next" aria-label="Next">›</button>
       <div class="lb-bar"><span>${i + 1} / ${photos.length}</span><div>${actions(p)}</div></div>`;
+    if (wm) { // show the large photo with the studio's logo drawn in
+      const im = d.querySelector('img'); im.style.visibility = 'hidden';
+      wmBlob(src(p, 'full'), wm).then((b) => { if (im.isConnected) { im.src = URL.createObjectURL(b); im.style.visibility = ''; } }).catch(() => { im.style.visibility = ''; });
+    }
   };
   const move = (k) => { i = (i + k + photos.length) % photos.length; draw(); };
   draw();
@@ -45,7 +50,9 @@ export function lightbox(photos, start, src, actions = () => '') {
 
 // Downloads several photos as one .zip file (browsers and phones block many separate downloads).
 // One photo is downloaded directly. Photos are stored as-is (JPEGs do not compress further).
-export async function downloadAll(urls, onProgress, name = 'photos') {
+// With a watermark (wm), every photo is saved with the studio's logo drawn in.
+export async function downloadAll(urls, onProgress, name = 'photos', wm = null) {
+  if (urls.length === 1 && wm) { saveBlob(await wmBlob(urls[0], wm), `${name}.jpg`); onProgress?.(1, 1); return; }
   if (urls.length === 1) {
     const a = document.createElement('a');
     a.href = urls[0]; a.download = ''; document.body.append(a); a.click(); a.remove();
@@ -58,8 +65,10 @@ export async function downloadAll(urls, onProgress, name = 'photos') {
   const worker = async () => {
     while (queue.length) {
       const [u, i] = queue.shift();
-      const r = await fetch(u, { credentials: 'same-origin' });
-      if (r.ok) files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, new Uint8Array(await r.arrayBuffer())];
+      if (wm) { try { files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, await wmBytes(u, wm)]; } catch { /* skip */ } } else {
+        const r = await fetch(u, { credentials: 'same-origin' });
+        if (r.ok) files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, new Uint8Array(await r.arrayBuffer())];
+      }
       onProgress?.(++done, urls.length);
     }
   };
