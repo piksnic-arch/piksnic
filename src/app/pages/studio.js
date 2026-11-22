@@ -659,6 +659,10 @@ const GOPTS = [
 const GSWATCH = { ivory: '#fbfaf8', sand: '#f1ece4', noir: '#151514' };
 const LAYOUT_NOTE = {
   masonry: 'Photos in their own shape, flowing in columns',
+  feature: 'One big photo with two beside it',
+  duo: 'Two wide photos over three',
+  pair: 'Two tall photos side by side',
+  offset: 'One small, one wide, then three',
   grid: 'Even squares, calm and tidy',
   portrait: 'Even tall frames, great for people',
   mosaic: 'Big and small photos mixed together',

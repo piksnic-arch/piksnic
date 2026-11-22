@@ -628,7 +628,7 @@ async function updateWedding(req, env, user, id) {
   const pick = (k, opts) => { if (k in b) { sets.push(k + ' = ?'); vals.push(opts.includes(b[k]) ? b[k] : opts[0]); } };
   pick('gallery_cover', ['inset', 'full', 'split']); pick('gallery_font', ['modern', 'classic']);
   pick('gallery_size', ['regular', 'large']); pick('gallery_gap', ['airy', 'tight']);
-  pick('gallery_layout', ['masonry', 'grid', 'portrait', 'mosaic', 'rows', 'editorial', 'story']); pick('gallery_corner', ['square', 'soft']);
+  pick('gallery_layout', ['masonry', 'feature', 'duo', 'pair', 'offset', 'grid', 'portrait', 'mosaic', 'rows', 'editorial', 'story']); pick('gallery_corner', ['square', 'soft']);
   if ('kind' in b) { sets.push('kind = ?'); vals.push(str(b.kind, 40) || 'Wedding'); }
   if ('gallery_focus' in b) { sets.push('gallery_focus = ?'); vals.push(Math.max(0, Math.min(100, int(b.gallery_focus)))); }
   for (const k of ['gallery_on', 'gallery_download']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }

@@ -1078,3 +1078,6 @@ body.gal-r-soft .gal-ph{border-radius:12px;transform:translateZ(0)}
 .gs-card-pic .gq-ph{background:#e4e1dc}
 .gs-card b{font-size:12.5px;font-weight:600;letter-spacing:.01em}
 .gs-card small{font-size:11px;line-height:1.35;color:rgba(255,255,255,.66)}
+.lay.lay-blocks{display:flex;flex-direction:column;gap:var(--lg)}
+.lay .lay-block{display:grid;gap:var(--lg);width:100%}
+.lay .lay-block>*{width:100%;height:100%;min-height:0}

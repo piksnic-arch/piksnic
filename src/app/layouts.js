@@ -3,6 +3,10 @@
 // portrait, landscape and square photos fits, on phones too.
 export const LAYOUTS = [
   ['masonry', 'Masonry'],
+  ['feature', 'Feature'],
+  ['duo', 'Two & three'],
+  ['pair', 'Side by side'],
+  ['offset', 'Offset'],
   ['grid', 'Clean grid'],
   ['portrait', 'Portrait grid'],
   ['mosaic', 'Mixed sizes'],
@@ -12,8 +16,26 @@ export const LAYOUTS = [
 ];
 export const LAYOUT_IDS = LAYOUTS.map(([k]) => k);
 
+// Block layouts: a fixed arrangement of tiles that repeats down the page.
+// cols = column widths, rows = row heights, h = block height as a share of its width,
+// tiles = [row start, column start, row end, column end] for each photo.
+const BLOCKS = {
+  // big photo on the right, two stacked on the left
+  feature: { cols: [1, 2], rows: [3, 2], h: 0.62, tiles: [[1, 2, 3, 3], [1, 1, 2, 2], [2, 1, 3, 2]] },
+  // two wide photos over three
+  duo: { cols: [1, 1, 1, 1, 1, 1], rows: [1, 1], h: 0.6, tiles: [[1, 1, 2, 4], [1, 4, 2, 7], [2, 1, 3, 3], [2, 3, 3, 5], [2, 5, 3, 7]] },
+  // two tall photos, one narrow and one wide
+  pair: { cols: [2, 3], rows: [1], h: 0.56, tiles: [[1, 1, 2, 2], [1, 2, 2, 3]] },
+  // one small and one wide photo over three
+  offset: { cols: [1, 1, 1], rows: [1, 1], h: 0.62, tiles: [[1, 2, 2, 4], [1, 1, 2, 2], [2, 1, 3, 2], [2, 2, 3, 3], [2, 3, 3, 4]] },
+};
+
 // Small drawings for the layout buttons.
 export const LAYOUT_ICON = {
+  feature: '<rect x="1" y="1" width="6" height="8"/><rect x="1" y="10" width="6" height="5"/><rect x="8" y="1" width="13" height="14"/>',
+  duo: '<rect x="1" y="1" width="9.5" height="6.5"/><rect x="11.5" y="1" width="9.5" height="6.5"/><rect x="1" y="8.5" width="6" height="6.5"/><rect x="8" y="8.5" width="6" height="6.5"/><rect x="15" y="8.5" width="6" height="6.5"/>',
+  pair: '<rect x="1" y="1" width="8" height="14"/><rect x="10" y="1" width="11" height="14"/>',
+  offset: '<rect x="1" y="1" width="6" height="6.5"/><rect x="8" y="1" width="13" height="6.5"/><rect x="1" y="8.5" width="6" height="6.5"/><rect x="8" y="8.5" width="6" height="6.5"/><rect x="15" y="8.5" width="6" height="6.5"/>',
   masonry: '<rect x="1" y="1" width="6" height="8"/><rect x="1" y="10" width="6" height="5"/><rect x="8" y="1" width="6" height="5"/><rect x="8" y="7" width="6" height="8"/><rect x="15" y="1" width="6" height="9"/><rect x="15" y="11" width="6" height="4"/>',
   grid: '<rect x="1" y="1" width="6" height="6"/><rect x="8" y="1" width="6" height="6"/><rect x="15" y="1" width="6" height="6"/><rect x="1" y="8" width="6" height="6"/><rect x="8" y="8" width="6" height="6"/><rect x="15" y="8" width="6" height="6"/>',
   portrait: '<rect x="1" y="1" width="6" height="7"/><rect x="8" y="1" width="6" height="7"/><rect x="15" y="1" width="6" height="7"/><rect x="1" y="9" width="6" height="6"/><rect x="8" y="9" width="6" height="6"/><rect x="15" y="9" width="6" height="6"/>',
@@ -41,6 +63,30 @@ export function layoutHtml(layout, list, { width, cols, gap, phone, large, fig, 
   // A single photo on its own row: never taller than it looks good.
   const single = (it, k) => row([it], 'one', Math.min(W, car(it[0]) * Math.min(W * k, maxH)));
 
+  if (BLOCKS[layout]) {
+    const B = BLOCKS[layout], size = B.tiles.length;
+    const sum = (a) => a.reduce((s, x) => s + x, 0);
+    const span = (sizes, a, b) => sum(sizes.slice(a - 1, b - 1)) / sum(sizes);
+    // Shape of each tile, so each photo goes in the tile that suits it best (landscape in wide tiles, portrait in tall).
+    const shape = B.tiles.map(([r1, c1, r2, c2]) => span(B.cols, c1, c2) / (span(B.rows, r1, r2) * B.h));
+    const out = [];
+    for (let at = 0; at < items.length; at += size) {
+      const chunk = items.slice(at, at + size);
+      if (chunk.length < size) { // a few photos left over: one even row
+        const h = chunk.length === 1 ? 0.56 : 0.4;
+        out.push(`<div class="lay-block" style="grid-template-columns:repeat(${chunk.length},minmax(0,1fr));aspect-ratio:${n(1 / h)}">${chunk.map(([p, i]) => fig(p, i, '', '')).join('')}</div>`);
+        continue;
+      }
+      const left = [...chunk], put = Array(size);
+      [...B.tiles.keys()].sort((a, b) => Math.abs(Math.log(shape[b])) - Math.abs(Math.log(shape[a]))).forEach((t) => {
+        let best = 0;
+        left.forEach(([p], k) => { if (Math.abs(Math.log(car(p) / shape[t])) < Math.abs(Math.log(car(left[best][0]) / shape[t]))) best = k; });
+        put[t] = left.splice(best, 1)[0];
+      });
+      out.push(`<div class="lay-block" style="grid-template-columns:${B.cols.map((c) => `minmax(0,${c}fr)`).join(' ')};grid-template-rows:${B.rows.map((r) => `minmax(0,${r}fr)`).join(' ')};aspect-ratio:${n(1 / B.h)}">${B.tiles.map(([r1, c1, r2, c2], t) => fig(put[t][0], put[t][1], `grid-area:${r1}/${c1}/${r2}/${c2}`, '')).join('')}</div>`);
+    }
+    return `<div class="lay lay-blocks">${out.join('')}</div>`;
+  }
   if (layout === 'grid' || layout === 'portrait') {
     const c = layout === 'grid' ? (large ? 2 : 3) : cols;
     const shape = layout === 'grid' ? '1/1' : '4/5';
