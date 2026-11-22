@@ -122,10 +122,10 @@ function roleForm(app, role) {
 // Turns a code, a /g/ link or a gallery link into an address inside the app.
 function placeFor(v) {
   v = v.trim();
-  const m = v.match(/\/(g\/[A-Za-z0-9]{4,12}|p\/[a-f0-9]{24}(?:\?k=[a-f0-9]+)?|invite\/[a-f0-9]{32})/);
-  if (m) return '/' + m[1].replace(/^g\/(.*)$/, (_, c) => 'g/' + c.toUpperCase());
+  const m = v.match(/\/(a\/[A-Za-z0-9]{4,64}|g\/[A-Za-z0-9]{4,12}|p\/[a-f0-9]{24}(?:\?k=[a-f0-9]+)?|invite\/[a-f0-9]{32})/);
+  if (m) return '/' + m[1].replace(/^g\/(.*)$/, (_, c) => 'a/' + c.toUpperCase());
   const code = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return code.length >= 4 && code.length <= 12 ? '/g/' + code : null;
+  return code.length >= 4 && code.length <= 12 ? '/a/' + code : null;
 }
 
 function guestStep(app) {
@@ -134,7 +134,7 @@ function guestStep(app) {
     <button type="button" class="ob-back" data-back aria-label="Back">←</button>
     <p class="ob-eye">Guest</p>
     <h1 class="ob-h">Find your photos</h1>
-    <p class="ob-sub">No account needed. Scan the QR code at the event with your phone camera, or enter the code or link you were sent.</p>
+    <p class="ob-sub">Scan the QR code at the event with your phone camera, or enter the code or link you were sent. You’ll make a quick account so only you see your photos.</p>
     <form novalidate>
       ${field('Code or link', 'code', { required: true, placeholder: 'e.g. K7M2QX', attrs: 'autocomplete="off" autocapitalize="characters"' })}
       <p class="form-error" role="alert"></p>
@@ -146,8 +146,8 @@ function guestStep(app) {
     e.preventDefault();
     const to = placeFor(f.code.value);
     if (!to) { err.textContent = 'That code doesn’t look right. It is 6 letters and numbers, like K7M2QX.'; return; }
-    if (to.startsWith('/g/')) {
-      try { await api('/g/' + to.slice(3)); } catch (ex) { err.textContent = ex.status === 404 ? 'We couldn’t find that code. Please check it and try again.' : ex.message; return; }
+    if (to.startsWith('/a/')) {
+      try { await api('/access/' + to.slice(3)); } catch (ex) { err.textContent = ex.status === 404 ? 'We couldn’t find that code. Please check it and try again.' : ex.message; return; }
     }
     go(to);
   });

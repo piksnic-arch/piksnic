@@ -1,8 +1,8 @@
 // Guest page (/g/CODE): take a selfie, see only the photos you are in, download or share.
 import { api, esc, fmtRange, toast } from '../ui.js';
 import { gridHtml, lightbox, downloadAll } from '../gallery.js';
+import { go } from '../main.js';
 
-const KEY = (code) => 'guest-pass-' + code;
 let stream = null;
 const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
 
@@ -12,10 +12,11 @@ export async function guestPage(app, code) {
   let w;
   try { w = await api('/g/' + code); }
   catch (ex) {
-    app.innerHTML = `<main class="center-page"><h1 class="display">Wedding not found</h1><p class="muted">${esc(ex.message)}</p><a class="btn dark" href="/find" data-link>Enter a code</a></main>`;
+    // Not logged in: the guest code is also the event's guest access key (quick sign-up or log in there).
+    if (ex.status === 401) return go('/a/' + code, { replace: true });
+    app.innerHTML = `<main class="center-page"><h1 class="display">${ex.status === 403 ? 'Private photos' : 'Wedding not found'}</h1><p class="muted">${esc(ex.message)}</p><a class="btn dark" href="/find" data-link>Enter an access key</a></main>`;
     return;
   }
-  const token = localStorage.getItem(KEY(code));
   const header = `<header class="gg-hero ${w.has_cover ? '' : 'plain'}">${w.has_cover ? `<img src="/api/g/${code}/cover" alt="" />` : ''}<div class="gg-shade"></div>
     <div class="gg-text"><p class="gg-eyebrow">${esc(w.studio)}</p><h1>${esc(w.couple)}</h1><p class="gg-date">${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</p></div></header>`;
 
@@ -69,29 +70,28 @@ export async function guestPage(app, code) {
         const descriptor = await selfieDescriptor(source);
         if (!descriptor) { msg.textContent = "We couldn't see a face clearly. Try again facing the light."; snap.disabled = false; return; }
         stopCamera();
-        const r = await api(`/g/${code}/search`, { method: 'POST', body: { descriptor, token: localStorage.getItem(KEY(code)) || '', label, name: info?.name, phone: info?.phone } });
-        localStorage.setItem(KEY(code), r.token);
+        const r = await api(`/g/${code}/search`, { method: 'POST', body: { descriptor, label, name: info?.name, phone: info?.phone } });
+        searched = true;
         results(r);
       } catch (ex) { msg.textContent = ex.message; snap.disabled = false; }
     };
     snap.addEventListener('click', () => run(video));
     app.querySelector('input[type=file]').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) run(f); });
-    app.querySelector('[data-back]').addEventListener('click', () => (localStorage.getItem(KEY(code)) ? load() : intro()));
+    app.querySelector('[data-back]').addEventListener('click', () => (searched ? load() : intro()));
   };
 
   const results = (r) => {
-    const t = localStorage.getItem(KEY(code));
-    const src = (p, kind) => `/api/photos/${p.id}/${kind}?gt=${t}`;
-    const dl = (p) => `/api/photos/${p.id}/full?gt=${t}&download=1`;
+    const src = (p, kind) => `/api/photos/${p.id}/${kind}`;
+    const dl = (p) => `/api/photos/${p.id}/full?download=1`;
     const share = `https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple}'s wedding with one selfie: ${location.origin}/g/${code}`)}`;
-    const track = (n) => api(`/g/${code}/downloaded`, { method: 'POST', body: { count: n }, headers: { 'x-guest-token': t } }).catch(() => {});
+    const track = (n) => api(`/g/${code}/downloaded`, { method: 'POST', body: { count: n } }).catch(() => {});
     app.innerHTML = `${header}<main class="guest wide">
       <section class="g-results">
         <div class="head-row"><div><h2 class="display">${r.photos.length ? `We found ${r.photos.length} photo${r.photos.length === 1 ? '' : 's'} of you` : 'No photos of you yet'}</h2>
           <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'The studio may still be uploading. Come back to this page later: we keep looking.'}</p></div>
           <div class="btns">${r.photos.length && w.guest_download ? '<button class="btn dark" data-all>Download all</button>' : ''}<button class="btn ghost" data-add>+ Add family member</button><a class="btn wa" target="_blank" rel="noopener" href="${share}">Share with family</a></div></div>
         <div id="grid">${gridHtml(r.photos, src, (p) => `${w.guest_download ? `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>` : ''}${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
-        <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>See the full wedding gallery</a> · ` : ''}<button class="link" data-reset>Not you? Start again</button></p>
+        <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>See the full wedding gallery</a> · ` : ''}<button class="link" data-reset>Take a new selfie</button></p>
       </section></main>`;
     app.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => {
       lightbox(r.photos, +img.dataset.open, src, (p) => (w.guest_download ? `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>` : ''));
@@ -109,12 +109,13 @@ export async function guestPage(app, code) {
       finally { b.disabled = false; b.textContent = 'Download all'; }
     });
     app.querySelector('[data-add]').addEventListener('click', () => selfie(null, 'family'));
-    app.querySelector('[data-reset]').addEventListener('click', () => { localStorage.removeItem(KEY(code)); intro(); });
+    app.querySelector('[data-reset]').addEventListener('click', () => intro());
   };
 
   const load = async () => {
-    try { results(await api(`/g/${code}/me`, { headers: { 'x-guest-token': localStorage.getItem(KEY(code)) } })); }
-    catch { localStorage.removeItem(KEY(code)); intro(); }
+    try { const r = await api(`/g/${code}/me`); searched = true; results(r); }
+    catch { intro(); }
   };
-  if (token) load(); else intro();
+  let searched = false;
+  load();
 }

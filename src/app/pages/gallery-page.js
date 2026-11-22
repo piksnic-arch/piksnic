@@ -3,6 +3,7 @@
 // Works for any shoot: weddings, portraits, events, families, brands.
 import { api, esc, fmtRange, toast, copyText, logoHtml } from '../ui.js';
 import { downloadAll } from '../gallery.js';
+import { go } from '../main.js';
 
 const ICON = {
   heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-9.2-9.1C1.7 8 3.6 4.7 7 4.7c2 0 3.6 1.2 5 3 1.4-1.8 3-3 5-3 3.4 0 5.3 3.3 4.2 6.5-1.6 4.5-9.2 9.1-9.2 9.1z"/></svg>',
@@ -20,11 +21,19 @@ let cleanup = null;
 export async function galleryPage(app, token) {
   cleanup?.();
   let g;
+  // Old private client links (?k=…) now go through the access page (log in, then straight back here).
   const key = new URLSearchParams(location.search).get('k') || '';
-  try { g = await api('/gallery/' + token + (key ? '?k=' + encodeURIComponent(key) : '')); }
+  if (key) return go('/a/' + key, { replace: true });
+  try { g = await api('/gallery/' + token); }
   catch (ex) {
     document.body.className = 'gal gal-ivory';
-    app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1><p>Please check the link with your photographer.</p></main>`;
+    const next = encodeURIComponent(location.pathname + location.search);
+    app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Private gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1>
+      ${ex.status === 401 ? `<p>Log in with the account you made from your photographer's link.</p><p><a class="gal-send" href="/login?next=${next}" data-link>Log in</a></p>`
+        : ex.status === 403 ? `<p>Open the access link your photographer sent you, or enter its key.</p>
+          <form class="gal-key"><input name="k" placeholder="Access key" autocomplete="off" aria-label="Access key" /><button class="gal-send">Continue</button></form>`
+        : '<p>Please check the link with your photographer.</p>'}</main>`;
+    app.querySelector('.gal-key')?.addEventListener('submit', (e) => { e.preventDefault(); const k = e.target.k.value.trim().replace(/^.*\/a\//, '').replace(/[^A-Za-z0-9]/g, ''); if (k) go('/a/' + k); });
     return;
   }
   // Design preview from the photographer's Gallery tab: ?d_cover=split&d_font=classic… (changes only this view)
@@ -35,8 +44,8 @@ export async function galleryPage(app, token) {
   if (q.has('embed')) g.preview = false;
   document.body.className = `gal gal-${g.style || 'ivory'} gal-f-${g.font || 'modern'} gal-c-${g.cover || 'inset'} gal-s-${g.size || 'regular'} gal-g-${g.gap || 'airy'}`;
   document.title = `${g.title} · ${g.studio}`;
-  const src = (p, kind) => `/api/photos/${p.id}/${kind}?gk=${token}`;
-  const dl = (p) => `/api/photos/${p.id}/full?gk=${token}&download=1`;
+  const src = (p, kind) => `/api/photos/${p.id}/${kind}`;
+  const dl = (p) => `/api/photos/${p.id}/full?download=1`;
   const FAV = 'fav:' + token;
   const favs = new Set(JSON.parse(localStorage.getItem(FAV) || '[]'));
   if (g.client) g.picks.forEach((id) => favs.add(id));
@@ -79,6 +88,7 @@ export async function galleryPage(app, token) {
     <p class="gal-foot-name">${esc(g.studio)}</p>
     ${g.studio_website ? `<a class="gal-foot-web" href="${esc(/^https?:/.test(g.studio_website) ? g.studio_website : 'https://' + g.studio_website)}" target="_blank" rel="noopener">${esc(g.studio_website.replace(/^https?:\/\//, ''))}</a>` : ''}
     <button class="gal-top" data-top>Back to top</button>
+    ${g.guest_link ? `<a class="gal-foot-web" href="${g.guest_link}" data-link>Find your photos with a selfie</a>` : ''}
     <a class="gal-made" href="/" target="_blank" rel="noopener">Delivered with ${logoHtml()}</a>
   </footer>`;
 

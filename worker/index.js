@@ -213,10 +213,156 @@ async function acceptInvite(req, env, token) {
     "INSERT INTO users (email, name, phone, role, password_hash, salt) VALUES (?, ?, ?, 'client', ?, ?) RETURNING id"
   ).bind(email, name, str(b.phone, 20), hash, salt).first();
   await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ?').bind(u.id, email, w.id).run();
+  await ensureLinks(env, 'w.id = ?', w.id);
+  const cl = await env.DB.prepare("SELECT id FROM access_links WHERE wedding_id = ? AND role = 'client' ORDER BY revoked_at IS NOT NULL, id LIMIT 1").bind(w.id).first();
+  await env.DB.prepare('INSERT OR IGNORE INTO access_grants (link_id, wedding_id, user_id) VALUES (?, ?, ?)').bind(cl.id, w.id, u.id).run();
   return json({ ok: true, role: 'client' }, 201, { 'set-cookie': await startSession(env, u.id) });
 }
 
 // ---------- access ----------
+// Private sharing: clients/hosts and guests enter through an access link (/a/<key>), log in, and get a grant.
+// Every gallery, guest page and photo checks the logged-in person's live grants (not revoked, not expired).
+async function accessFor(env, user, w) {
+  if (!user) return null;
+  if (user.role === 'photographer' && user.studio_id === w.studio_id) return { owner: true, view: true, download: true, select: false, search: true, client: false, events: null };
+  const { results } = await env.DB.prepare(
+    `SELECT l.* FROM access_grants g JOIN access_links l ON l.id = g.link_id
+     WHERE g.user_id = ? AND g.wedding_id = ? AND g.revoked_at IS NULL AND l.revoked_at IS NULL AND (l.expires_on = '' OR l.expires_on >= date('now'))`
+  ).bind(user.id, w.id).all();
+  if (!results.length) return null;
+  const a = { owner: false, view: false, download: false, select: false, search: false, client: false, events: new Set() };
+  let all = false;
+  for (const l of results) {
+    a.view ||= !!l.can_view; a.download ||= !!l.can_download; a.select ||= !!l.can_select; a.search ||= !!l.can_search; a.client ||= l.role === 'client';
+    if (l.can_view) { if (!l.event_ids) all = true; else l.event_ids.split(',').forEach((x) => a.events.add(+x)); }
+  }
+  if (all) a.events = null;
+  return a;
+}
+const eventOk = (a, eventId) => !a.events || a.events.has(eventId);
+// Every project has a client/host link and a guest link (old client key and guest code keep working).
+async function ensureLinks(env, where, ...binds) {
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO access_links (wedding_id, key, role, label, can_view, can_download, can_select, can_search)
+      SELECT w.id, w.invite_token, 'client', 'Client / host', 1, 1, 1, 1 FROM weddings w WHERE ${where} AND NOT EXISTS (SELECT 1 FROM access_links l WHERE l.wedding_id = w.id AND l.role = 'client')`).bind(...binds),
+    env.DB.prepare(`INSERT INTO access_links (wedding_id, key, role, label, can_view, can_download, can_select, can_search)
+      SELECT w.id, w.guest_code, 'guest', 'Guests', 0, 1, 0, 1 FROM weddings w WHERE ${where} AND NOT EXISTS (SELECT 1 FROM access_links l WHERE l.wedding_id = w.id AND l.role = 'guest')`).bind(...binds),
+  ]);
+}
+const LINK_KEYS = "(SELECT key FROM access_links l WHERE l.wedding_id = w.id AND l.role = 'client' AND l.revoked_at IS NULL ORDER BY l.id LIMIT 1) AS client_key, (SELECT key FROM access_links l WHERE l.wedding_id = w.id AND l.role = 'guest' AND l.revoked_at IS NULL ORDER BY l.id LIMIT 1) AS guest_key";
+async function linkByKey(env, key) {
+  key = str(key, 64);
+  need(/^[A-Za-z0-9]{4,64}$/.test(key), 404, 'This access link is not valid');
+  const l = await env.DB.prepare(
+    `SELECT l.*, w.studio_id, w.couple, w.kind, w.start_date, w.end_date, w.city, w.gallery_token, w.guest_code, w.gallery_on, w.gallery_title, w.client_user_id, s.name AS studio,
+      (SELECT COUNT(*) FROM access_grants g WHERE g.link_id = l.id) AS used
+     FROM access_links l JOIN weddings w ON w.id = l.wedding_id JOIN studios s ON s.id = w.studio_id WHERE l.key = ? OR l.key = ?`
+  ).bind(key, key.toUpperCase()).first();
+  need(l, 404, 'This access link is not valid. Please ask your photographer for a new one.');
+  return l;
+}
+const linkStatus = (l) => (l.revoked_at ? 'revoked' : l.expires_on && l.expires_on < new Date().toISOString().slice(0, 10) ? 'expired' : l.max_uses && l.used >= l.max_uses ? 'full' : 'ok');
+const linkDest = (l) => (l.can_view && (l.gallery_on || !l.can_search) ? '/p/' + l.gallery_token : l.can_search ? '/g/' + l.guest_code : '/p/' + l.gallery_token);
+const STATUS_MSG = { revoked: 'This access link was turned off by the photographer.', expired: 'This access link has expired.', full: 'This access link has reached its limit of people.' };
+async function linkPublic(env, user, key) {
+  const l = await linkByKey(env, key);
+  const joined = user ? !!(await env.DB.prepare('SELECT 1 FROM access_grants WHERE link_id = ? AND user_id = ? AND revoked_at IS NULL').bind(l.id, user.id).first()) : false;
+  return json({ title: l.gallery_title || l.couple, kind: l.kind, studio: l.studio, start_date: l.start_date, end_date: l.end_date, city: l.city, role: l.role,
+    status: joined && linkStatus(l) === 'full' ? 'ok' : linkStatus(l), joined, dest: linkDest(l) });
+}
+async function grantAccess(env, user, l) {
+  const st = linkStatus(l);
+  const had = await env.DB.prepare('SELECT id, revoked_at FROM access_grants WHERE link_id = ? AND user_id = ?').bind(l.id, user.id).first();
+  need(!had?.revoked_at, 403, 'Your access to this gallery was removed by the photographer.');
+  if (!had) {
+    need(st === 'ok', 403, STATUS_MSG[st] || 'This access link is not valid');
+    await env.DB.prepare('INSERT INTO access_grants (link_id, wedding_id, user_id) VALUES (?, ?, ?)').bind(l.id, l.wedding_id, user.id).run();
+    // A client/host who is not linked to any project yet becomes this project's client.
+    if (l.role === 'client' && user.role === 'client' && !l.client_user_id && !(await env.DB.prepare('SELECT 1 FROM weddings WHERE client_user_id = ?').bind(user.id).first())) {
+      await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ? AND client_user_id IS NULL').bind(user.id, user.email, l.wedding_id).run();
+    }
+  } else need(st !== 'revoked' && st !== 'expired', 403, STATUS_MSG[st]);
+  return json({ ok: true, dest: linkDest(l) });
+}
+async function joinLink(env, user, key) {
+  need(user, 401, 'Please log in first');
+  return grantAccess(env, user, await linkByKey(env, key));
+}
+// Quick sign-up from an access link (clients/hosts and guests): name, email, password, then straight in.
+async function signupFromLink(req, env, key) {
+  const l = await linkByKey(env, key);
+  const st = linkStatus(l);
+  need(st === 'ok', 403, STATUS_MSG[st] || 'This access link is not valid');
+  const b = await body(req);
+  const name = str(b.name, 80), email = str(b.email, 120).toLowerCase(), password = String(b.password || '');
+  need(name, 400, 'Please enter your name');
+  need(isEmail(email), 400, 'Please enter a valid email');
+  need(password.length >= 8, 400, 'Password must be at least 8 characters');
+  need(!(await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first()), 409, 'An account with this email already exists. Please log in.');
+  const { hash, salt } = await hashPassword(password);
+  const u = await env.DB.prepare("INSERT INTO users (email, name, phone, role, password_hash, salt) VALUES (?, ?, ?, 'client', ?, ?) RETURNING id, email, role")
+    .bind(email, name, str(b.phone, 20), hash, salt).first();
+  const r = await grantAccess(env, u, l);
+  const out = await r.json();
+  return json(out, 201, { 'set-cookie': await startSession(env, u.id) });
+}
+// Photographer: manage a project's access links and the people who joined.
+const LINK_FLAGS = ['can_view', 'can_download', 'can_select', 'can_search'];
+function linkFields(b, w) {
+  const f = {};
+  if ('label' in b) f.label = str(b.label, 60);
+  for (const k of LINK_FLAGS) if (k in b) f[k] = b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0;
+  if ('max_uses' in b) f.max_uses = Math.max(0, Math.min(100000, int(b.max_uses) || 0));
+  if ('expires_on' in b) { const d = str(b.expires_on, 10); need(!d || /^\d{4}-\d{2}-\d{2}$/.test(d), 400, 'Please pick a valid expiry date'); f.expires_on = d; }
+  if ('event_ids' in b) f.event_ids = (Array.isArray(b.event_ids) ? b.event_ids : String(b.event_ids || '').split(',')).map((x) => int(x)).filter(Boolean).join(',');
+  return f;
+}
+async function listLinks(env, user, wid) {
+  await ownWedding(env, user, wid);
+  await ensureLinks(env, 'w.id = ?', wid);
+  const { results: links } = await env.DB.prepare('SELECT l.*, (SELECT COUNT(*) FROM access_grants g WHERE g.link_id = l.id) AS used FROM access_links l WHERE l.wedding_id = ? ORDER BY l.revoked_at IS NOT NULL, l.id').bind(wid).all();
+  const { results: people } = await env.DB.prepare(
+    'SELECT g.id, g.link_id, g.revoked_at, g.created_at, u.name, u.email FROM access_grants g JOIN users u ON u.id = g.user_id WHERE g.wedding_id = ? ORDER BY g.id DESC'
+  ).bind(wid).all();
+  return json({ links: links.map((l) => ({ ...l, status: linkStatus(l), people: people.filter((p) => p.link_id === l.id) })) });
+}
+async function createLink(req, env, user, wid) {
+  await ownWedding(env, user, wid);
+  const b = await body(req);
+  const role = b.role === 'client' ? 'client' : 'guest';
+  const f = { label: role === 'client' ? 'Client / host' : 'Guests', can_view: 1, can_download: 1, can_select: role === 'client' ? 1 : 0, can_search: 1, max_uses: 0, expires_on: '', event_ids: '', ...linkFields(b) };
+  if (!f.label) f.label = role === 'client' ? 'Client / host' : 'Guests';
+  let key = randomCode(8);
+  for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM access_links WHERE key = ?').bind(key).first()); i++) key = randomCode(8);
+  const l = await env.DB.prepare(
+    'INSERT INTO access_links (wedding_id, key, role, label, can_view, can_download, can_select, can_search, max_uses, expires_on, event_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, key'
+  ).bind(wid, key, role, f.label, f.can_view, f.can_download, f.can_select, f.can_search, f.max_uses, f.expires_on, f.event_ids).first();
+  return json(l, 201);
+}
+async function ownLink(env, user, id) {
+  requirePhotographer(user);
+  const l = await env.DB.prepare('SELECT l.* FROM access_links l JOIN weddings w ON w.id = l.wedding_id WHERE l.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(l, 404, 'Access link not found');
+  return l;
+}
+async function updateLink(req, env, user, id) {
+  await ownLink(env, user, id);
+  const b = await body(req);
+  const f = linkFields(b);
+  if ('revoked' in b) f.revoked_at = b.revoked ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
+  const keys = Object.keys(f);
+  if (keys.length) await env.DB.prepare(`UPDATE access_links SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => f[k]), id).run();
+  return json({ ok: true });
+}
+async function updateGrant(req, env, user, id) {
+  requirePhotographer(user);
+  const g = await env.DB.prepare('SELECT g.id FROM access_grants g JOIN weddings w ON w.id = g.wedding_id WHERE g.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(g, 404, 'Not found');
+  const b = await body(req);
+  await env.DB.prepare(`UPDATE access_grants SET revoked_at = ${b.revoked ? "datetime('now')" : 'NULL'} WHERE id = ?`).bind(id).run();
+  return json({ ok: true });
+}
+
 function requirePhotographer(user) { need(user, 401, 'Please log in'); need(user.role === 'photographer', 403, 'Only photographers can do this'); }
 async function ownWedding(env, user, id) {
   requirePhotographer(user);
@@ -238,13 +384,8 @@ async function weddingForViewer(env, user, id) {
   need(w.id === id, 404, 'Wedding not found');
   return w;
 }
-async function guestByToken(env, code, token) {
-  need(token, 401, 'Missing guest pass');
-  const g = await env.DB.prepare(
-    'SELECT g.* FROM guests g JOIN weddings w ON w.id = g.wedding_id WHERE g.token_hash = ? AND w.guest_code = ?'
-  ).bind(await sha256(token), code).first();
-  need(g, 401, 'Guest pass not valid');
-  return g;
+async function guestFor(env, user, w) {
+  return env.DB.prepare('SELECT * FROM guests WHERE wedding_id = ? AND user_id = ? ORDER BY id LIMIT 1').bind(w.id, user.id).first();
 }
 
 // ---------- shared reads ----------
@@ -271,8 +412,9 @@ async function overview(env, user) {
   requirePhotographer(user);
   const sid = user.studio_id;
   const studio = await env.DB.prepare('SELECT id, name, phone, upi_id, email, city, address, website, gstin, guest_search, guest_download, invite_message, storage_gb FROM studios WHERE id = ?').bind(sid).first();
+  await ensureLinks(env, 'w.studio_id = ?', sid);
   const { results: weddings } = await env.DB.prepare(
-    `SELECT w.*,
+    `SELECT w.*, ${LINK_KEYS},
       (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count,
       (SELECT COUNT(*) FROM picks k WHERE k.wedding_id = w.id) AS pick_count,
       (SELECT COUNT(*) FROM guests g WHERE g.wedding_id = w.id) AS guest_count,
@@ -406,7 +548,9 @@ async function createWedding(req, env, user) {
 }
 
 async function weddingDetail(env, user, id) {
-  const w = await ownWedding(env, user, id);
+  await ownWedding(env, user, id);
+  await ensureLinks(env, 'w.id = ?', id);
+  const w = await env.DB.prepare(`SELECT w.*, ${LINK_KEYS} FROM weddings w WHERE w.id = ?`).bind(id).first();
   const events = await eventsWithCrew(env, [id]);
   const [{ results: payments }, { results: tasks }, { results: crew }, photos, guests] = await Promise.all([
     env.DB.prepare('SELECT * FROM payments WHERE wedding_id = ? ORDER BY due_date, id').bind(id).all(),
@@ -467,6 +611,8 @@ async function deleteWedding(env, user, id) {
     db.prepare('DELETE FROM events WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM tasks WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM payments WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM access_grants WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM access_links WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM weddings WHERE id = ?').bind(id),
   ]);
   return json({ ok: true });
@@ -638,63 +784,57 @@ async function deletePhoto(env, user, id) {
 
 async function servePhoto(req, env, user, id, kind, url) {
   need(kind === 'full' || kind === 'thumb', 404, 'Not found');
-  const p = await env.DB.prepare('SELECT id, wedding_id FROM photos WHERE id = ?').bind(id).first();
+  // Only a logged-in person with live access gets the file; the address alone is never enough.
+  need(user, 401, 'Please log in');
+  const p = await env.DB.prepare(
+    `SELECT p.id, p.wedding_id, p.event_id, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download
+     FROM photos p JOIN weddings w ON w.id = p.wedding_id JOIN studios s ON s.id = w.studio_id WHERE p.id = ?`
+  ).bind(id).first();
   need(p, 404, 'Not found');
-  let allowed = false;
-  if (user?.role === 'photographer') allowed = !!(await env.DB.prepare('SELECT 1 FROM weddings WHERE id = ? AND studio_id = ?').bind(p.wedding_id, user.studio_id).first());
-  else if (user?.role === 'client') allowed = !!(await env.DB.prepare('SELECT 1 FROM weddings WHERE id = ? AND client_user_id = ?').bind(p.wedding_id, user.id).first());
-  const gk = url.searchParams.get('gk');
-  let viaGallery = false;
-  if (!allowed && gk) {
-    const g = await env.DB.prepare('SELECT gallery_on, gallery_download FROM weddings WHERE id = ? AND gallery_token = ?').bind(p.wedding_id, gk).first();
-    if (g?.gallery_on) { allowed = true; viaGallery = true; if (url.searchParams.get('download')) need(g.gallery_download, 403, 'Downloads are turned off for this gallery'); }
+  const a = await accessFor(env, user, { id: p.wedding_id, studio_id: p.studio_id });
+  need(a, 403, 'Not allowed');
+  const dl = !!url.searchParams.get('download');
+  let ok = a.owner, canDl = a.owner;
+  if (!ok && a.view && p.gallery_on && (eventOk(a, p.event_id) || (kind === 'thumb' && p.id === p.cover_photo_id))) { ok = eventOk(a, p.event_id) || !dl; canDl = a.download && !!p.gallery_download && eventOk(a, p.event_id); }
+  if ((!ok || (dl && !canDl)) && a.search) {
+    const m = await env.DB.prepare('SELECT 1 FROM guest_matches m JOIN guests g ON g.id = m.guest_id WHERE g.user_id = ? AND g.wedding_id = ? AND m.photo_id = ?').bind(user.id, p.wedding_id, id).first();
+    if (m) { ok = true; canDl = canDl || (a.download && !!p.guest_download); }
   }
-  const gt = url.searchParams.get('gt');
-  if (!allowed && gt) {
-    allowed = !!(await env.DB.prepare(
-      'SELECT 1 FROM guest_matches m JOIN guests g ON g.id = m.guest_id WHERE g.token_hash = ? AND m.photo_id = ? AND g.wedding_id = ?'
-    ).bind(await sha256(gt), id, p.wedding_id).first());
-  }
-  need(allowed, 403, 'Not allowed');
+  need(ok, 403, 'Not allowed');
+  if (dl) need(canDl, 403, 'Downloads are turned off for this gallery');
   const b = await env.DB.prepare('SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = ?').bind(id, kind).first();
   need(b, 404, 'Not found');
-  const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' };
-  if (url.searchParams.get('download') && !viaGallery && !(user?.role === 'photographer' || user?.role === 'client')) {
-    const st = await env.DB.prepare('SELECT s.guest_download FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.id = ?').bind(p.wedding_id).first();
-    need(st.guest_download, 403, 'The studio has turned off downloads');
-  }
-  if (url.searchParams.get('download')) headers['content-disposition'] = `attachment; filename="photo-${id}.jpg"`;
+  const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' };
+  if (dl) headers['content-disposition'] = `attachment; filename="photo-${id}.jpg"`;
   return new Response(toBytes(b.data), { headers });
 }
 
 // ---------- shareable gallery (/p/<token>) ----------
-async function galleryView(env, user, token, key) {
+async function galleryView(env, user, token) {
   need(/^[a-f0-9]{24}$/.test(token), 404, 'Gallery not found');
   const w = await env.DB.prepare(
     `SELECT w.*, s.name AS studio, s.website AS studio_website, s.phone AS studio_phone FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.gallery_token = ?`
   ).bind(token).first();
   need(w, 404, 'Gallery not found');
-  const owner = user?.role === 'photographer' && user.studio_id === w.studio_id;
-  // The private client key only works while the gallery is shared (its photos are served through the share link).
-  // A client/host who signed up on their own gets this project saved to their account the first time
-  // they open their private link while logged in (only if no one else holds it yet).
-  if (user?.role === 'client' && w.gallery_on && key && key === w.invite_token && !w.client_user_id
-    && !(await env.DB.prepare('SELECT 1 FROM weddings WHERE client_user_id = ?').bind(user.id).first())) {
-    await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ? AND client_user_id IS NULL').bind(user.id, user.email, w.id).run();
-    w.client_user_id = user.id;
-  }
-  const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!w.gallery_on && !!key && key === w.invite_token);
-  need(w.gallery_on || owner || couple, 404, 'This gallery is not shared yet');
-  const picks = couple ? (await env.DB.prepare('SELECT photo_id FROM picks WHERE wedding_id = ?').bind(w.id).all()).results.map((r) => r.photo_id) : [];
-  const { results: photos } = await env.DB.prepare('SELECT id, event_id, width, height FROM photos WHERE wedding_id = ? ORDER BY event_id IS NULL, id').bind(w.id).all();
+  need(user, 401, 'This gallery is private. Please log in to see it.');
+  const a = await accessFor(env, user, w);
+  need(a, 403, "You don't have access to this gallery yet");
+  need(a.owner || a.view, 403, a.search ? 'Find your photos with a selfie instead' : "You don't have access to this gallery yet");
+  need(a.owner || w.gallery_on, 404, 'This gallery is not shared yet');
+  const client = !a.owner && a.select;
+  const picks = client ? (await env.DB.prepare('SELECT photo_id FROM picks WHERE wedding_id = ?').bind(w.id).all()).results.map((r) => r.photo_id) : [];
+  const { results: all } = await env.DB.prepare('SELECT id, event_id, width, height FROM photos WHERE wedding_id = ? ORDER BY event_id IS NULL, id').bind(w.id).all();
+  const photos = all.filter((p) => eventOk(a, p.event_id));
   const { results: events } = await env.DB.prepare('SELECT id, name, date FROM events WHERE wedding_id = ? ORDER BY date, time, id').bind(w.id).all();
   const used = new Set(photos.map((p) => p.event_id));
+  const coverId = w.cover_photo_id && all.some((p) => p.id === w.cover_photo_id) ? w.cover_photo_id : photos[0]?.id || null;
   return json({
     title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
-    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, kind: w.kind, download: !!w.gallery_download,
-    cover_id: w.cover_photo_id || photos[0]?.id || null, shared: !!w.gallery_on, preview: !w.gallery_on && !couple,
+    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, kind: w.kind,
+    download: !!w.gallery_download && (a.owner || a.download),
+    cover_id: coverId, shared: !!w.gallery_on, preview: a.owner && !w.gallery_on,
     sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,
-    client: couple, picks, picks_sent: couple ? !!w.picks_submitted_at : false,
+    client, picks, picks_sent: client ? !!w.picks_submitted_at : false, guest_link: !a.owner && a.search ? '/g/' + w.guest_code : '',
   });
 }
 // The client sends their favourites from the gallery (client link carries the private key).
@@ -702,11 +842,12 @@ async function gallerySendPicks(req, env, user, token) {
   const b = await body(req);
   const w = await env.DB.prepare('SELECT * FROM weddings WHERE gallery_token = ?').bind(token).first();
   need(w, 404, 'Gallery not found');
-  const couple = (user?.role === 'client' && user.id === w.client_user_id) || (!!b.key && b.key === w.invite_token);
-  need(couple, 403, 'Only the couple can send favourites');
+  need(user, 401, 'Please log in');
+  const a = await accessFor(env, user, w);
+  need(a && !a.owner && a.select && w.gallery_on, 403, 'Only the client can send favourites');
   need(!w.picks_submitted_at, 409, 'Your favourites were already sent');
-  const { results } = await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ?').bind(w.id).all();
-  const valid = new Set(results.map((r) => r.id));
+  const { results } = await env.DB.prepare('SELECT id, event_id FROM photos WHERE wedding_id = ?').bind(w.id).all();
+  const valid = new Set(results.filter((r) => eventOk(a, r.event_id)).map((r) => r.id));
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number))].filter((id) => valid.has(id));
   need(ids.length > 0, 400, 'Tap the heart on at least one photo first');
   await env.DB.batch([
@@ -726,7 +867,12 @@ async function clientHome(env, user) {
   if (!linked) {
     // Signed up on their own: no photographer has linked them yet.
     const profile = await env.DB.prepare('SELECT event_name, event_kind, event_date, city, photographer FROM client_profiles WHERE user_id = ?').bind(user.id).first();
-    return json({ wedding: null, profile: profile || null });
+    // Galleries this person was given access to (clients/hosts and guests who joined by link).
+    const { results: links } = await env.DB.prepare(
+      `SELECT l.*, w.gallery_token, w.guest_code, w.gallery_on FROM access_grants g JOIN access_links l ON l.id = g.link_id JOIN weddings w ON w.id = g.wedding_id
+       WHERE g.user_id = ? AND g.revoked_at IS NULL AND l.revoked_at IS NULL AND (l.expires_on = '' OR l.expires_on >= date('now')) ORDER BY g.id DESC`
+    ).bind(user.id).all();
+    return json({ wedding: null, profile: profile || null, access: links.map((l) => ({ dest: linkDest(l) })) });
   }
   const w = await clientWedding(env, user);
   const studio = await env.DB.prepare('SELECT name, phone, upi_id FROM studios WHERE id = ?').bind(w.studio_id).first();
@@ -774,20 +920,34 @@ async function reopenPicks(env, user, wid) {
 // ---------- guests ----------
 async function weddingByCode(env, code) {
   const w = await env.DB.prepare(
-    `SELECT w.id, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
+    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
       (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count
      FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.guest_code = ?`
   ).bind(String(code).toUpperCase()).first();
   need(w, 404, 'We could not find this wedding. Check the code and try again.');
   return w;
 }
-async function guestCover(env, code) {
+// Guest pages need a logged-in person with live access to this project.
+async function guestAccess(env, user, code) {
   const w = await weddingByCode(env, code);
+  need(user, 401, 'Please log in to find your photos.');
+  const a = await accessFor(env, user, w);
+  need(a && (a.search || a.view), 403, "You don't have access to these photos yet. Ask your photographer for an access link.");
+  return { w, a };
+}
+async function guestInfo(env, user, code) {
+  const { w, a } = await guestAccess(env, user, code);
+  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, gallery_on: _g, gallery_download: _d, ...pub } = w;
+  return json({ ...pub, has_cover: !!cover_photo_id || w.photo_count > 0, guest_search: !!(w.guest_search && a.search), guest_download: !!(w.guest_download && a.download),
+    gallery_link: a.view && w.gallery_on ? gallery_link : '' });
+}
+async function guestCover(env, user, code) {
+  const { w } = await guestAccess(env, user, code);
   const pid = w.cover_photo_id || (await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ? ORDER BY id LIMIT 1').bind(w.id).first())?.id;
   need(pid, 404, 'No cover');
   const b = await env.DB.prepare("SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = 'thumb'").bind(pid).first();
   need(b, 404, 'No cover');
-  return new Response(toBytes(b.data), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=3600' } });
+  return new Response(toBytes(b.data), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' } });
 }
 async function refreshMatches(env, guest) {
   const { results: mine } = await env.DB.prepare('SELECT descriptor FROM guest_faces WHERE guest_id = ?').bind(guest.id).all();
@@ -807,33 +967,36 @@ async function refreshMatches(env, guest) {
   ).bind(guest.id).all();
   return results;
 }
-async function guestSearch(req, env, code) {
-  const w = await weddingByCode(env, code);
+async function guestSearch(req, env, user, code) {
+  const { w, a } = await guestAccess(env, user, code);
+  need(a.search, 403, 'Photo search is not part of your access.');
   need(w.guest_search, 403, 'The studio has turned off photo search for now. Please check back later.');
   const b = await body(req);
   const desc = b64ToDescriptor(b.descriptor);
-  let token = str(b.token, 80), guest = null;
-  if (token) guest = await env.DB.prepare('SELECT * FROM guests WHERE token_hash = ? AND wedding_id = ?').bind(await sha256(token), w.id).first();
+  let guest = await guestFor(env, user, w);
   if (!guest) {
-    token = randomHex(24);
-    guest = await env.DB.prepare('INSERT INTO guests (wedding_id, token_hash, name, phone) VALUES (?, ?, ?, ?) RETURNING *')
-      .bind(w.id, await sha256(token), str(b.name, 60), str(b.phone, 20)).first();
+    guest = await env.DB.prepare('INSERT INTO guests (wedding_id, user_id, token_hash, name, phone) VALUES (?, ?, ?, ?, ?) RETURNING *')
+      .bind(w.id, user.id, await sha256(randomHex(24)), str(b.name, 60) || user.name, str(b.phone, 20) || user.phone || '').first();
   }
   const count = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(guest.id).first()).n;
   need(count < 8, 400, 'You can add up to 8 people');
   await env.DB.prepare('INSERT INTO guest_faces (guest_id, label, descriptor) VALUES (?, ?, ?)').bind(guest.id, str(b.label, 30) || 'me', desc.buffer).run();
   const photos = await refreshMatches(env, guest);
-  return json({ token, photos, people: count + 1 });
+  return json({ token: 'account', photos, people: count + 1 });
 }
-async function guestMe(req, env, code) {
-  await weddingByCode(env, code);
-  const g = await guestByToken(env, code, req.headers.get('x-guest-token'));
+async function guestMe(env, user, code) {
+  const { w } = await guestAccess(env, user, code);
+  const g = await guestFor(env, user, w);
+  need(g, 404, 'No selfie yet');
   const photos = await refreshMatches(env, g);
   const people = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(g.id).first()).n;
+  need(people > 0, 404, 'No selfie yet');
   return json({ photos, people, name: g.name });
 }
-async function guestDownloaded(req, env, code) {
-  const g = await guestByToken(env, code, req.headers.get('x-guest-token'));
+async function guestDownloaded(req, env, user, code) {
+  const { w } = await guestAccess(env, user, code);
+  const g = await guestFor(env, user, w);
+  need(g, 404, 'Not found');
   const b = await body(req);
   await env.DB.prepare('UPDATE guests SET downloads = downloads + ? WHERE id = ?').bind(Math.min(int(b.count), 1000), g.id).run();
   return json({ ok: true });
@@ -902,7 +1065,16 @@ async function api(req, env, url) {
   if ((r = p.match(/^\/photos\/(\d+)$/)) && m === 'DELETE') return deletePhoto(env, user, +r[1]);
   if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, user, +r[1], r[2], url);
 
-  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, user, r[1], url.searchParams.get('k'));
+  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, user, r[1]);
+  if ((r = p.match(/^\/access\/([A-Za-z0-9]{4,64})$/)) && m === 'GET') return linkPublic(env, user, r[1]);
+  if ((r = p.match(/^\/access\/([A-Za-z0-9]{4,64})\/join$/)) && m === 'POST') return joinLink(env, user, r[1]);
+  if ((r = p.match(/^\/access\/([A-Za-z0-9]{4,64})\/signup$/)) && m === 'POST') return signupFromLink(req, env, r[1]);
+  if ((r = p.match(/^\/weddings\/(\d+)\/access$/))) {
+    if (m === 'GET') return listLinks(env, user, +r[1]);
+    if (m === 'POST') return createLink(req, env, user, +r[1]);
+  }
+  if ((r = p.match(/^\/access-links\/(\d+)$/)) && m === 'PATCH') return updateLink(req, env, user, +r[1]);
+  if ((r = p.match(/^\/access-grants\/(\d+)$/)) && m === 'PATCH') return updateGrant(req, env, user, +r[1]);
   if ((r = p.match(/^\/gallery\/([a-f0-9]{24})\/picks$/)) && m === 'POST') return gallerySendPicks(req, env, user, r[1]);
   if (p === '/client' && m === 'GET') return clientHome(env, user);
   if ((r = p.match(/^\/picks\/(\d+)$/)) && m === 'POST') return togglePick(req, env, user, +r[1]);
@@ -911,11 +1083,11 @@ async function api(req, env, url) {
 
   if ((r = p.match(/^\/g\/([A-Za-z0-9]{4,12})(\/[a-z]+)?$/))) {
     const code = r[1].toUpperCase(), sub = r[2] || '';
-    if (sub === '' && m === 'GET') { const w = await weddingByCode(env, code); const { id: _i, cover_photo_id, ...pub } = w; return json({ ...pub, has_cover: !!cover_photo_id || w.photo_count > 0 }); }
-    if (sub === '/cover' && m === 'GET') return guestCover(env, code);
-    if (sub === '/search' && m === 'POST') return guestSearch(req, env, code);
-    if (sub === '/me' && m === 'GET') return guestMe(req, env, code);
-    if (sub === '/downloaded' && m === 'POST') return guestDownloaded(req, env, code);
+    if (sub === '' && m === 'GET') return guestInfo(env, user, code);
+    if (sub === '/cover' && m === 'GET') return guestCover(env, user, code);
+    if (sub === '/search' && m === 'POST') return guestSearch(req, env, user, code);
+    if (sub === '/me' && m === 'GET') return guestMe(env, user, code);
+    if (sub === '/downloaded' && m === 'POST') return guestDownloaded(req, env, user, code);
   }
   return fail(404, 'Not found');
 }

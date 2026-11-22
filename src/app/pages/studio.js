@@ -372,7 +372,7 @@ async function weddingsView(view) {
     const list = body.querySelector('#wlist');
     const byW = {};
     photos.forEach((p) => (byW[p.wedding_id] ||= []).push(p));
-    const clientLink = (w) => `${location.origin}/p/${w.gallery_token}?k=${w.invite_token}`;
+    const clientLink = (w) => `${location.origin}/a/${w.client_key}`;
     const draw = () => {
       const rows = o.weddings.filter((w) => (wSt === 'all' || w.status === wSt) && `${w.couple} ${w.kind} ${w.city} ${w.client_name}`.toLowerCase().includes(wQ));
       list.innerHTML = rows.length ? `<div class="pj-list">${rows.map((w) => {
@@ -481,8 +481,8 @@ async function weddingView(view, id, tab) {
 
 async function overviewTab(el, d) {
   const w = d.wedding;
-  const gallery = `${location.origin}/p/${w.gallery_token}?k=${w.invite_token}`; // private client link: lets them send favourites
-  const guestUrl = `${location.origin}/g/${w.guest_code}`;
+  const gallery = `${location.origin}/a/${w.client_key}`; // private client/host access link (log in, then the gallery)
+  const guestUrl = `${location.origin}/a/${w.guest_key}`; // guest access link (quick account, then selfie search)
   const picks = d.photos.filter((p) => p.picked).length;
   const qr = await QRCode.toDataURL(guestUrl, { margin: 1, width: 360, color: { dark: '#141414', light: '#ffffff' } });
   el.innerHTML = `
@@ -494,7 +494,7 @@ async function overviewTab(el, d) {
   <div class="cards2">
     <section class="card">
       <h3>Client gallery</h3>
-      ${w.gallery_on ? `<p class="muted">Send this link to ${esc(w.client_name || 'your client')}. They see only the photo gallery, and can heart photos and send you their favourites.</p>
+      ${w.gallery_on ? `<p class="muted">Send this link to ${esc(w.client_name || 'your client')}. They log in, see only the photo gallery, and can heart photos and send you their favourites. Change who can do what in the Gallery tab.</p>
           <div class="linkbox"><input readonly value="${esc(gallery)}" aria-label="Gallery link" /><button class="btn sm ghost" data-copy="${esc(gallery)}">Copy</button></div>
           <div class="btns"><a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${gallery}`))}">Send on WhatsApp</a>
           <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a></div>`
@@ -504,11 +504,11 @@ async function overviewTab(el, d) {
     </section>
     <section class="card qr-card">
       <h3>Guest photo finder</h3>
-      <p class="muted">Print this QR code for the venue, or share the link. Guests take a selfie and see only their photos.</p>
+      <p class="muted">Print this QR code for the venue, or share the link. Guests make a quick account, take a selfie and see only their photos.</p>
       <div class="qr-row"><img src="${qr}" alt="QR code for guests" width="150" height="150" />
-        <div><p class="code">Code <b>${esc(w.guest_code)}</b></p>
+        <div><p class="code">Code <b>${esc(w.guest_key)}</b></p>
           <div class="btns col"><button class="btn sm ghost" data-copy="${esc(guestUrl)}">Copy link</button>
-          <a class="btn sm ghost" href="${qr}" download="guest-qr-${esc(w.guest_code)}.png">Download QR</a>
+          <a class="btn sm ghost" href="${qr}" download="guest-qr-${esc(w.guest_key)}.png">Download QR</a>
           <a class="btn sm ghost" href="/g/${esc(w.guest_code)}" target="_blank" rel="noopener">Open guest page</a>
           <a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Find your photos from ${w.couple} with one selfie: ${guestUrl}`)}">Share on WhatsApp</a></div></div></div>
     </section>
@@ -627,13 +627,13 @@ const GSWATCH = { ivory: '#fbfaf8', sand: '#f1ece4', noir: '#151514' };
 
 async function galleryTab(el, d) {
   const w = d.wedding;
-  const link = `${location.origin}/p/${w.gallery_token}`;
+  const link = `${location.origin}/a/${w.client_key}`; // client/host access link
   let cover = w.cover_photo_id || d.photos[0]?.id || null;
   const design = Object.fromEntries(GOPTS.map(([k, , opts]) => [k, w[k] || opts[0][0]]));
   el.innerHTML = `
   <div class="gs">
     <form class="gs-form" novalidate>
-      <label class="switch"><input type="checkbox" name="gallery_on" ${w.gallery_on ? 'checked' : ''} /><i></i><span><b>Share this gallery</b><small>Anyone with the link can see the photos. Turn off to hide it again.</small></span></label>
+      <label class="switch"><input type="checkbox" name="gallery_on" ${w.gallery_on ? 'checked' : ''} /><i></i><span><b>Share this gallery</b><small>Only people you give access below can see it, after logging in. Turn off to hide it from everyone.</small></span></label>
       <div class="gs-link ${w.gallery_on ? '' : 'off'}"><input readonly value="${esc(link)}" aria-label="Gallery link" />
         <button type="button" class="btn sm ghost" data-copy>Copy</button>
         <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${link}`))}">WhatsApp</a></div>
@@ -646,6 +646,8 @@ async function galleryTab(el, d) {
       <div class="gs-opts">${GOPTS.map(([k, l, opts]) => `<div class="gs-opt"><p class="label">${l}</p><div class="gs-seg">${opts.map(([v, n]) =>
         `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
       <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
+      <div class="ax"><p class="label">Who can access</p><div class="ax-list"><p class="muted small">Loading…</p></div>
+        <div class="btns"><button type="button" class="btn sm ghost" data-ax-new="client">+ Client / host link</button><button type="button" class="btn sm ghost" data-ax-new="guest">+ Guest link</button></div></div>
       <p class="form-error" role="alert"></p>
       <div class="btns"><button class="btn dark" type="submit">Save gallery</button><a class="btn ghost" data-open href="/p/${w.gallery_token}" target="_blank" rel="noopener">${w.gallery_on ? 'Open gallery' : 'Preview'}</a></div>
     </form>
@@ -701,6 +703,70 @@ async function galleryTab(el, d) {
     } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }
   });
   sync();
+  accessManager(el.querySelector('.ax'), d);
+}
+
+// Access links for this project: who can view, download, pick favourites or use selfie search,
+// with a people limit, an expiry date, and turn off / remove anyone at any time.
+const AX_FLAGS = [['can_view', 'See the gallery'], ['can_download', 'Download'], ['can_select', 'Pick favourites'], ['can_search', 'Selfie search']];
+async function accessManager(box, d) {
+  const w = d.wedding, list = box.querySelector('.ax-list');
+  const sections = d.events.filter((e) => d.photos.some((p) => p.event_id === e.id));
+  let links = [];
+  const url = (l) => `${location.origin}/a/${l.key}`;
+  const draw = async () => {
+    try { links = (await api(`/weddings/${w.id}/access`)).links; } catch (ex) { list.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; return; }
+    list.innerHTML = links.map((l) => {
+      const perms = AX_FLAGS.filter(([k]) => l[k]).map(([, n]) => n).join(' · ') || 'No permissions';
+      const evs = l.event_ids ? l.event_ids.split(',').map((id) => d.events.find((e) => e.id === +id)?.name).filter(Boolean).join(', ') : '';
+      const state = { revoked: 'Turned off', expired: 'Expired', full: 'Limit reached' }[l.status] || '';
+      const people = l.people.filter((x) => !x.revoked_at).length;
+      return `<div class="ax-row ${l.status === 'ok' || l.status === 'full' ? '' : 'off'}">
+        <div class="ax-main"><b>${esc(l.label)}</b>${state ? ` <em class="ax-st">${state}</em>` : ''}
+          <small>${l.key.length <= 12 ? `Key ${esc(l.key)} · ` : ''}${perms}${evs ? ' · only ' + esc(evs) : ''}</small>
+          <small>${people}${l.max_uses ? ' of ' + l.max_uses : ''} ${people === 1 && !l.max_uses ? 'person' : 'people'}${l.expires_on ? ' · until ' + fmtDate(l.expires_on) : ' · no expiry'}</small></div>
+        <div class="btns"><button type="button" class="btn sm ghost" data-ax-copy="${l.id}">Copy link</button><button type="button" class="btn sm ghost" data-ax-edit="${l.id}">Edit</button>
+          <button type="button" class="btn sm ghost" data-ax-off="${l.id}">${l.revoked_at ? 'Turn on' : 'Turn off'}</button></div>
+        ${l.people.length ? `<ul class="ax-people">${l.people.map((x) => `<li class="${x.revoked_at ? 'off' : ''}"><span>${esc(x.name)} <small>${esc(x.email)}</small></span><button type="button" class="link" data-ax-person="${x.id}" data-rev="${x.revoked_at ? 0 : 1}">${x.revoked_at ? 'Give access again' : 'Remove'}</button></li>`).join('')}</ul>` : ''}
+      </div>`;
+    }).join('') || '<p class="muted small">No access links yet.</p>';
+    list.querySelectorAll('[data-ax-copy]').forEach((b) => (b.onclick = () => copyText(url(links.find((l) => l.id === +b.dataset.axCopy)))));
+    list.querySelectorAll('[data-ax-edit]').forEach((b) => (b.onclick = () => edit(links.find((l) => l.id === +b.dataset.axEdit))));
+    list.querySelectorAll('[data-ax-off]').forEach((b) => (b.onclick = async () => {
+      const l = links.find((x) => x.id === +b.dataset.axOff);
+      if (!l.revoked_at && !(await confirmBox(`Turn off “${l.label}”? Everyone who joined with it loses access right away.`, 'Turn off'))) return;
+      await api('/access-links/' + l.id, { method: 'PATCH', body: { revoked: !l.revoked_at } }); toast(l.revoked_at ? 'Link turned on' : 'Link turned off. Access removed'); draw();
+    }));
+    list.querySelectorAll('[data-ax-person]').forEach((b) => (b.onclick = async () => {
+      await api('/access-grants/' + b.dataset.axPerson, { method: 'PATCH', body: { revoked: b.dataset.rev === '1' } }); toast(b.dataset.rev === '1' ? 'Access removed' : 'Access given again'); draw();
+    }));
+  };
+  const edit = (l) => {
+    const role = l?.role || l, isNew = typeof l === 'string';
+    const v = isNew ? { label: role === 'client' ? 'Client / host' : 'Guests', can_view: 1, can_download: 1, can_select: role === 'client' ? 1 : 0, can_search: 1, max_uses: 0, expires_on: '', event_ids: '' } : l;
+    const evSel = new Set((v.event_ids || '').split(',').filter(Boolean).map(Number));
+    modal({
+      title: isNew ? (role === 'client' ? 'New client / host link' : 'New guest link') : 'Edit access link',
+      submitLabel: isNew ? 'Create link' : 'Save',
+      html: `${field('Name', 'label', { value: v.label, placeholder: role === 'client' ? 'Client / host' : 'Guests' })}
+        <p class="label">They can</p><div class="chips">${AX_FLAGS.map(([k, n]) => `<label class="chip"><input type="checkbox" name="${k}" ${v[k] ? 'checked' : ''} /><span>${n}</span></label>`).join('')}</div>
+        ${sections.length ? `<p class="label">Sections they can see</p><div class="chips">${sections.map((e) => `<label class="chip"><input type="checkbox" name="ev_${e.id}" ${!evSel.size || evSel.has(e.id) ? 'checked' : ''} /><span>${esc(e.name)}</span></label>`).join('')}</div>` : ''}
+        ${field('Most people who can join (0 = no limit)', 'max_uses', { type: 'number', value: v.max_uses || 0, attrs: 'min="0" inputmode="numeric"' })}
+        ${field('Works until (leave empty for no expiry)', 'expires_on', { type: 'date', value: v.expires_on || '' })}`,
+      onSubmit: async (f) => {
+        const evs = sections.filter((e) => f['ev_' + e.id]).map((e) => e.id);
+        if (sections.length && !evs.length) throw new Error('Choose at least one section');
+        const body = { label: f.label, max_uses: f.max_uses, expires_on: f.expires_on, event_ids: evs.length === sections.length ? '' : evs.join(',') };
+        AX_FLAGS.forEach(([k]) => (body[k] = !!f[k]));
+        if (!AX_FLAGS.some(([k]) => body[k])) throw new Error('Choose at least one thing they can do');
+        if (isNew) { const r = await api(`/weddings/${w.id}/access`, { method: 'POST', body: { ...body, role } }); copyText(`${location.origin}/a/${r.key}`); toast('Link created and copied'); }
+        else { await api('/access-links/' + l.id, { method: 'PATCH', body }); toast('Access updated'); }
+        draw();
+      },
+    });
+  };
+  box.querySelectorAll('[data-ax-new]').forEach((b) => (b.onclick = () => edit(b.dataset.axNew)));
+  draw();
 }
 
 async function tasksTab(el, d) {
@@ -733,7 +799,7 @@ async function guestsTab(el, d) {
   const w = d.wedding;
   el.innerHTML = `
   <div class="stats"><div><b>${d.guests.guests}</b><span>Guests searched</span></div><div><b>${d.guests.matches}</b><span>Photos found</span></div><div><b>${d.guests.downloads}</b><span>Downloads</span></div><div><b>${d.photos.reduce((s, p) => s + p.face_count, 0)}</b><span>Faces indexed</span></div></div>
-  <p class="muted">Share the QR code from the Overview tab. Guest code: <b>${esc(w.guest_code)}</b> · <a href="/g/${esc(w.guest_code)}" target="_blank" rel="noopener">Open guest page</a></p>
+  <p class="muted">Share the QR code from the Overview tab. Guest code: <b>${esc(w.guest_key)}</b> · <a href="/g/${esc(w.guest_code)}" target="_blank" rel="noopener">Open guest page</a></p>
   ${d.guestList.length ? `<table class="table"><thead><tr><th>Guest</th><th>Mobile</th><th>Photos found</th><th>Downloads</th><th>When</th></tr></thead><tbody>
     ${d.guestList.map((g) => `<tr><td>${esc(g.name || 'Guest')}</td><td>${esc(g.phone || '—')}</td><td>${g.found}</td><td>${g.downloads}</td><td>${fmtDate(g.created_at.slice(0, 10))}</td></tr>`).join('')}</tbody></table>`
     : '<p class="muted">No guests yet.</p>'}`;

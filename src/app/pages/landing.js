@@ -138,7 +138,7 @@ export function findWedding(app) {
     const code = f.code.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     const err = app.querySelector('.form-error');
     if (!code) return;
-    try { await api('/g/' + code); go('/g/' + code); }
+    try { await api('/access/' + code); go('/a/' + code); }
     catch (ex) { err.textContent = ex.message; }
   });
 }

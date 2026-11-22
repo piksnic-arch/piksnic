@@ -1027,3 +1027,21 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 /* Log-in links: plain text line (not the toggle switch style that shares this class) */
 p.switch{display:block;padding:0;cursor:auto}
 p.switch .pk-name{display:inline-block}
+
+/* Gallery tab: access links (who can view, download, pick, search; limits, expiry, turn off) */
+.ax{margin:6px 0 18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.18)}
+.ax-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:start;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.12)}
+.ax-row.off .ax-main{opacity:.55}
+.ax-main b{font-weight:500;font-size:14px}
+.ax-main small{display:block;margin-top:3px;font-size:12px;color:rgba(255,255,255,.62)}
+.ax-st{font-style:normal;font-size:11px;padding:1px 7px;border-radius:99px;background:rgba(255,255,255,.14);margin-left:4px}
+.ax-row .btns{flex-wrap:wrap;justify-content:flex-end}
+.ax-people{grid-column:1/-1;list-style:none;margin:2px 0 0;padding:0;display:grid;gap:4px}
+.ax-people li{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.ax-people li small{color:rgba(255,255,255,.55)}
+.ax-people li.off span{opacity:.5;text-decoration:line-through}
+.ax>.btns{margin-top:12px}
+@media(max-width:640px){.ax-row{grid-template-columns:1fr}.ax-row .btns{justify-content:flex-start}}
+.gal-key{display:flex;gap:8px;justify-content:center;margin-top:14px}
+.gal-key input{padding:10px 12px;border:1px solid rgba(0,0,0,.18);border-radius:4px;font:inherit;min-width:0}
+.gal-missing .gal-send{display:inline-block;margin-top:6px;text-decoration:none}

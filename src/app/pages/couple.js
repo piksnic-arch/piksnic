@@ -22,6 +22,7 @@ export async function couplePage(root, p) {
     app.querySelector('[data-out]').onclick = logout;
     return;
   }
+  if (!d.wedding && d.access?.length) return go(d.access[0].dest, { replace: true });
   if (!d.wedding) return clientWaiting(app, d.profile);
   const w = d.wedding;
   // Clients only ever see their photo gallery, never a dashboard.
