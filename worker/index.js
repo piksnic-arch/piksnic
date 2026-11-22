@@ -141,7 +141,11 @@ const DEMO_PHOTOS = {
 async function demo(req, env, user) {
   const db = env.DB;
   // Same browser, same demo account: anything uploaded there is still there next time.
-  if (user?.role === 'photographer' && user.email?.endsWith('@demo.local')) return json({ ok: true, role: 'photographer' });
+  // (Older demo accounts made before the sample photos are left behind and a fresh one is made.)
+  if (user?.role === 'photographer' && user.email?.endsWith('@demo.local')) {
+    const current = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
+    if (current) return json({ ok: true, role: 'photographer' });
+  }
   const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   const s = await db.prepare("INSERT INTO studios (name, phone, upi_id) VALUES ('Demo Studio', '9800000000', 'demostudio@upi') RETURNING id").first();
   const { hash, salt } = await hashPassword(randomHex(16));
