@@ -135,7 +135,6 @@ async function login(req, env) {
 const DEMO_PHOTOS = {
   'Sports event': [['marathon-1', 1600, 1067], ['marathon-5', 1067, 1600], ['marathon-2', 1600, 1067], ['marathon-3', 1600, 1067], ['marathon-4', 1600, 1067], ['marathon-6', 1600, 1067], ['marathon-7', 1600, 1067]],
   Wedding: [['wedding-kiss', 1195, 1600], ['wedding-reception', 1600, 893], ['wedding-joke', 1600, 893], ['wedding-bride-tree', 1195, 1600], ['wedding-henna', 1600, 893], ['wedding-walk', 1600, 893], ['wedding-bride-forest', 1195, 1600], ['wedding-guests', 1600, 893], ['wedding-path', 1600, 893]],
-  'Corporate event': [['summit-1', 1600, 1138], ['summit-2', 1600, 1200], ['summit-3', 1600, 1200], ['summit-4', 1600, 1067], ['summit-5', 1600, 1200], ['summit-6', 1600, 1200], ['summit-7', 1600, 1067]],
 };
 
 async function demo(req, env, user) {
@@ -160,7 +159,13 @@ const isDemo = (user) => user?.role === 'photographer' && !!user.email?.endsWith
 async function repairDemo(req, env, user) {
   const db = env.DB;
   const has = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'wedding-kiss.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
-  if (has) { await swapWeddingPhotos(req, env, user.studio_id); return; }
+  if (has) {
+    await swapWeddingPhotos(req, env, user.studio_id);
+    // The summit demo project was taken out of the demo: remove it from existing demo accounts too.
+    const { results: old } = await db.prepare("SELECT id FROM weddings WHERE studio_id = ? AND couple = 'TechNext Summit'").bind(user.studio_id).all();
+    for (const w of old) await deleteWedding(env, user, w.id);
+    return;
+  }
   const own = await db.prepare('SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? LIMIT 1').bind(user.studio_id).first();
   if (own) return; // photos uploaded by the person: leave the account as it is
   const { results: ws } = await db.prepare('SELECT id FROM weddings WHERE studio_id = ?').bind(user.studio_id).all();
@@ -209,7 +214,7 @@ async function addDemoPhotos(req, env, weddingId, kind) {
 async function seedDemo(req, env, studioId, crew) {
   const db = env.DB;
   const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
-  // A mix of shoots: a marathon, a wedding and a corporate summit.
+  // A mix of shoots: a marathon and a wedding.
   const weddings = [
     { couple: 'City Half Marathon 2026', kind: 'Sports event', city: 'Mumbai', venue: 'Marine Drive', start: 24, end: 24, client: 'Run Mumbai Club', amount: 90000, status: 'booked',
       fns: [['Start line', 24, '05:30'], ['On the course', 24, '06:30'], ['Finish & medals', 24, '09:00']],
@@ -219,10 +224,6 @@ async function seedDemo(req, env, studioId, crew) {
       fns: [['Haldi', 6, '10:00'], ['Sangeet', 6, '20:00'], ['Wedding', 7, '19:00'], ['Reception', 8, '20:00']],
       pays: [['Advance', 100000, -20, true], ['Before the wedding', 150000, 2, false], ['On album delivery', 100000, 40, false]],
       tasks: [[0, 'Recce the venue and plan shots', -2]] },
-    { couple: 'TechNext Summit', kind: 'Corporate event', city: 'Hyderabad', venue: 'HICC', start: -9, end: -8, client: 'TechNext India', amount: 180000, status: 'shot',
-      fns: [['Keynotes', -9, '10:00'], ['Awards night', -8, '19:00']],
-      pays: [['Advance', 60000, -30, true], ['On delivery', 120000, 5, false]],
-      tasks: [[3, 'Send speaker photos to the press team', 2]] },
   ];
   for (const w of weddings) {
     const row = await db.prepare(
