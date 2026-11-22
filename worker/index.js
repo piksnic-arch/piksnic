@@ -142,36 +142,20 @@ async function demo(env) {
   const crewNames = [['Arjun Kapoor', 'Photographer'], ['Neha Mehta', 'Cinematographer'], ['Rahul Singh', 'Photographer'], ['Pooja Shah', 'Editor']];
   const crew = [];
   for (const [n, r] of crewNames) crew.push((await db.prepare('INSERT INTO crew (studio_id, name, role) VALUES (?, ?, ?) RETURNING id').bind(s.id, n, r).first()).id);
-  // A mix of shoots, as a real studio would have: sports, music, fashion, corporate, family, brand and one wedding.
+  // A mix of shoots: a marathon, a wedding and a corporate summit.
   const weddings = [
     { couple: 'City Half Marathon 2026', kind: 'Sports event', city: 'Mumbai', venue: 'Marine Drive', start: 24, end: 24, client: 'Run Mumbai Club', amount: 90000, status: 'booked',
       fns: [['Start line', 24, '05:30'], ['On the course', 24, '06:30'], ['Finish & medals', 24, '09:00']],
       pays: [['Advance', 30000, -4, true], ['After delivery', 60000, 30, false]],
       tasks: [[0, 'Plan camera spots along the route', -2]] },
-    { couple: 'Monsoon Beats Live', kind: 'Concert', city: 'Bengaluru', venue: 'Palace Grounds', start: 12, end: 12, client: 'Skyline Live', amount: 120000, status: 'booked',
-      fns: [['Soundcheck', 12, '16:00'], ['Main show', 12, '19:30']],
-      pays: [['Advance', 40000, -10, true], ['After the show', 80000, 14, false]],
-      tasks: [[0, 'Collect photo passes from the organisers', -2]] },
     { couple: 'Ananya & Rohan', kind: 'Wedding', city: 'Udaipur', venue: 'Leela Palace', start: 6, end: 8, client: 'Ananya Sharma', amount: 350000, status: 'booked',
       fns: [['Haldi', 6, '10:00'], ['Sangeet', 6, '20:00'], ['Wedding', 7, '19:00'], ['Reception', 8, '20:00']],
       pays: [['Advance', 100000, -20, true], ['Before the wedding', 150000, 2, false], ['On album delivery', 100000, 40, false]],
       tasks: [[0, 'Recce the venue and plan shots', -2]] },
-    { couple: 'Studio Noor · Autumn Collection', kind: 'Fashion', city: 'New Delhi', venue: 'Noor Atelier', start: -3, end: -3, client: 'Studio Noor', amount: 150000, status: 'shot',
-      fns: [['Lookbook shoot', -3, '09:00'], ['Behind the scenes', -3, '14:00']],
-      pays: [['Advance', 50000, -20, true], ['On delivery', 100000, 7, false]],
-      tasks: [[3, 'Retouch the 40 lookbook picks', 3], [1, 'Cut a 30-second reel', 6]] },
     { couple: 'TechNext Summit', kind: 'Corporate event', city: 'Hyderabad', venue: 'HICC', start: -9, end: -8, client: 'TechNext India', amount: 180000, status: 'shot',
       fns: [['Keynotes', -9, '10:00'], ['Awards night', -8, '19:00']],
       pays: [['Advance', 60000, -30, true], ['On delivery', 120000, 5, false]],
       tasks: [[3, 'Send speaker photos to the press team', 2]] },
-    { couple: 'The Iyer Family', kind: 'Baby & family', city: 'Chennai', venue: 'Besant Nagar Beach', start: -15, end: -15, client: 'Lakshmi Iyer', amount: 25000, status: 'shot',
-      fns: [['Golden hour session', -15, '17:00']],
-      pays: [['Full payment', 25000, -15, true]],
-      tasks: [[3, 'Edit and share the family gallery', 1]] },
-    { couple: 'Chai & Co. Product Launch', kind: 'Product & brand', city: 'Pune', venue: 'In-house studio', start: -22, end: -22, client: 'Chai & Co.', amount: 60000, status: 'shot',
-      fns: [['Product flat lays', -22, '10:00'], ['Lifestyle shots', -22, '15:00']],
-      pays: [['Advance', 20000, -30, true], ['On delivery', 40000, -10, true]],
-      tasks: [[3, 'Export web sizes for the online store', 0]] },
   ];
   for (const w of weddings) {
     const row = await db.prepare(
