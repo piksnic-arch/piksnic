@@ -3,7 +3,8 @@
 // Works for any shoot: weddings, portraits, events, families, brands.
 import { api, esc, fmtRange, toast, copyText, logoHtml } from '../ui.js';
 import { downloadAll } from '../gallery.js';
-import { go } from '../main.js';
+import { go, session } from '../main.js';
+import { landing } from './landing.js';
 
 const ICON = {
   heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-9.2-9.1C1.7 8 3.6 4.7 7 4.7c2 0 3.6 1.2 5 3 1.4-1.8 3-3 5-3 3.4 0 5.3 3.3 4.2 6.5-1.6 4.5-9.2 9.1-9.2 9.1z"/></svg>',
@@ -23,8 +24,8 @@ export async function galleryPage(app, token) {
   let g;
   try { g = await api('/gallery/' + token); }
   catch (ex) {
-    // No access yet: "Who are you?", where a client/host or guest enters their own access key.
-    if (ex.status === 401 || ex.status === 403) return go('/signup?gallery=1', { replace: true });
+    // No access yet: the landing page with "Start Here" → "Who are you?", where they enter their access key.
+    if (ex.status === 401 || ex.status === 403) return landing(app, session, true);
     document.body.className = 'gal gal-ivory';
     app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1><p>Please check the link with your photographer.</p></main>`;
     return;

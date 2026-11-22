@@ -11,7 +11,8 @@ const REVIEWS = [
   { i: 'KD', c: 'a5', n: 'Karan Desai', w: 'Studio, Ahmedabad', s: 5, q: 'Tasks, editing progress and client picks in one place. Our team finally stopped asking what’s pending.' },
 ];
 
-export function landing(app, session) {
+// shared: opened from a shared gallery link without access yet: same page, one "Start Here" button → "Who are you?".
+export function landing(app, session, shared = false) {
   const u = session.user;
   const dash = u ? (u.role === 'photographer' ? '/studio' : '/couple') : null;
   document.body.className = 'lx-body';
@@ -50,8 +51,8 @@ export function landing(app, session) {
       <p class="lx-lead">Cloud photo storage, stunning client galleries, face recognition and event management.
         Everything you need, in one calm place.</p>
       <div class="lx-btns">
-        <a class="lx-btn light" href="/signup" data-link>Start for free</a>
-        <button class="lx-btn glass" data-demo><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Try the demo</button>
+        ${shared ? `<a class="lx-btn light" href="/signup?gallery=1" data-link>Start Here</a>` : `<a class="lx-btn light" href="/signup" data-link>Start for free</a>
+        <button class="lx-btn glass" data-demo><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Try the demo</button>`}
       </div>
     </div>
     <div class="lx-map">
@@ -109,7 +110,7 @@ export function landing(app, session) {
     </footer>
   </section>`;
 
-  app.querySelector('[data-demo]').addEventListener('click', async (e) => {
+  app.querySelector('[data-demo]')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Setting up…';
     try {
       await api('/demo', { method: 'POST' });
