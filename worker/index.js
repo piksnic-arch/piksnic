@@ -134,7 +134,7 @@ async function login(req, env) {
 // Sample photos for the demo projects (files in public/demo, thumbnails in public/demo/t): [name, width, height].
 const DEMO_PHOTOS = {
   'Sports event': [['marathon-1', 1600, 1067], ['marathon-5', 1067, 1600], ['marathon-2', 1600, 1067], ['marathon-3', 1600, 1067], ['marathon-4', 1600, 1067], ['marathon-6', 1600, 1067], ['marathon-7', 1600, 1067]],
-  Wedding: [['wedding-couple', 600, 900], ['wedding-pheras', 900, 675], ['wedding-haldi-joy', 900, 600], ['wedding-bride-veil', 600, 900], ['wedding-decor', 600, 900], ['wedding-haldi-family', 900, 714], ['wedding-mehndi-hand', 506, 900], ['wedding-bride-portrait', 600, 900]],
+  Wedding: [['wedding-kiss', 1195, 1600], ['wedding-reception', 1600, 893], ['wedding-joke', 1600, 893], ['wedding-bride-tree', 1195, 1600], ['wedding-henna', 1600, 893], ['wedding-walk', 1600, 893], ['wedding-bride-forest', 1195, 1600], ['wedding-guests', 1600, 893], ['wedding-path', 1600, 893]],
   'Corporate event': [['summit-1', 1600, 1138], ['summit-2', 1600, 1200], ['summit-3', 1600, 1200], ['summit-4', 1600, 1067], ['summit-5', 1600, 1200], ['summit-6', 1600, 1200], ['summit-7', 1600, 1067]],
 };
 
@@ -159,8 +159,8 @@ const isDemo = (user) => user?.role === 'photographer' && !!user.email?.endsWith
 // Demo accounts made before the sample photos (empty projects) are brought up to date the next time they are opened.
 async function repairDemo(req, env, user) {
   const db = env.DB;
-  const has = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
-  if (has) return;
+  const has = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'wedding-kiss.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
+  if (has) { await swapWeddingPhotos(req, env, user.studio_id); return; }
   const own = await db.prepare('SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? LIMIT 1').bind(user.studio_id).first();
   if (own) return; // photos uploaded by the person: leave the account as it is
   const { results: ws } = await db.prepare('SELECT id FROM weddings WHERE studio_id = ?').bind(user.studio_id).all();
@@ -169,6 +169,41 @@ async function repairDemo(req, env, user) {
   const crew = cr.map((c) => c.id);
   while (crew.length < 4) crew.push((await db.prepare("INSERT INTO crew (studio_id, name, role) VALUES (?, 'Arjun Kapoor', 'Photographer') RETURNING id").bind(user.studio_id).first()).id);
   await seedDemo(req, env, user.studio_id, crew);
+}
+
+// Demo accounts made with the earlier wedding sample photos get the current ones instead.
+const OLD_WEDDING = ['wedding-couple', 'wedding-pheras', 'wedding-haldi-joy', 'wedding-bride-veil', 'wedding-decor', 'wedding-haldi-family', 'wedding-mehndi-hand', 'wedding-bride-portrait'].map((n) => `'${n}.jpg'`).join(',');
+async function swapWeddingPhotos(req, env, studioId) {
+  const db = env.DB;
+  const { results: ws } = await db.prepare(`SELECT DISTINCT p.wedding_id AS id FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN (${OLD_WEDDING})`).bind(studioId).all();
+  for (const { id } of ws) {
+    const old = `SELECT id FROM photos WHERE wedding_id = ? AND filename IN (${OLD_WEDDING})`;
+    await db.batch([
+      db.prepare(`DELETE FROM photo_blobs WHERE photo_id IN (${old})`).bind(id),
+      db.prepare(`DELETE FROM faces WHERE photo_id IN (${old})`).bind(id),
+      db.prepare(`DELETE FROM picks WHERE photo_id IN (${old})`).bind(id),
+      db.prepare(`DELETE FROM photos WHERE id IN (${old})`).bind(id),
+    ]);
+    const cover = await addDemoPhotos(req, env, id, 'Wedding');
+    if (cover) await db.prepare(`UPDATE weddings SET cover_photo_id = ? WHERE id = ? AND (cover_photo_id IS NULL OR cover_photo_id NOT IN (SELECT id FROM photos WHERE wedding_id = ?))`).bind(cover, id, id).run();
+  }
+}
+
+async function addDemoPhotos(req, env, weddingId, kind) {
+  const db = env.DB;
+  let cover = null;
+  for (const [name, wd, ht] of DEMO_PHOTOS[kind] || []) {
+    const get = async (path) => { const r = await env.ASSETS.fetch(new URL(path, req.url)); return r.ok ? r.arrayBuffer() : null; };
+    const full = await get(`/demo/${name}.jpg`), thumb = await get(`/demo/t/${name}.jpg`);
+    if (!full || !thumb) continue;
+    const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, 0) RETURNING id').bind(weddingId, `${name}.jpg`, wd, ht).first();
+    await db.batch([
+      db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', full),
+      db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumb),
+    ]);
+    cover ??= p.id;
+  }
+  return cover;
 }
 
 async function seedDemo(req, env, studioId, crew) {
@@ -207,18 +242,7 @@ async function seedDemo(req, env, studioId, crew) {
       stmts.push(db.prepare('INSERT INTO tasks (wedding_id, crew_id, title, due_date) VALUES (?, ?, ?, ?)').bind(row.id, crew[c], title, day(w.status === 'shot' ? d : w.start + d)));
     }
     await db.batch(stmts);
-    let cover = null;
-    for (const [name, wd, ht] of DEMO_PHOTOS[w.kind] || []) {
-      const get = async (path) => { const r = await env.ASSETS.fetch(new URL(path, req.url)); return r.ok ? r.arrayBuffer() : null; };
-      const full = await get(`/demo/${name}.jpg`), thumb = await get(`/demo/t/${name}.jpg`);
-      if (!full || !thumb) continue;
-      const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, 0) RETURNING id').bind(row.id, `${name}.jpg`, wd, ht).first();
-      await db.batch([
-        db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', full),
-        db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumb),
-      ]);
-      cover ??= p.id;
-    }
+    const cover = await addDemoPhotos(req, env, row.id, w.kind);
     if (cover) await db.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(cover, row.id).run();
   }
 }
