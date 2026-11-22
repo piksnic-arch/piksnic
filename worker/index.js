@@ -141,12 +141,7 @@ const DEMO_PHOTOS = {
 async function demo(req, env, user) {
   const db = env.DB;
   // Same browser, same demo account: anything uploaded there is still there next time.
-  // (Older demo accounts made before the sample photos are left behind and a fresh one is made.)
-  if (user?.role === 'photographer' && user.email?.endsWith('@demo.local')) {
-    const current = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
-    if (current) return json({ ok: true, role: 'photographer' });
-  }
-  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  if (isDemo(user)) { await repairDemo(req, env, user); return json({ ok: true, role: 'photographer' }); }
   const s = await db.prepare("INSERT INTO studios (name, phone, upi_id) VALUES ('Demo Studio', '9800000000', 'demostudio@upi') RETURNING id").first();
   const { hash, salt } = await hashPassword(randomHex(16));
   const u = await db.prepare(
@@ -155,6 +150,30 @@ async function demo(req, env, user) {
   const crewNames = [['Arjun Kapoor', 'Photographer'], ['Neha Mehta', 'Cinematographer'], ['Rahul Singh', 'Photographer'], ['Pooja Shah', 'Editor']];
   const crew = [];
   for (const [n, r] of crewNames) crew.push((await db.prepare('INSERT INTO crew (studio_id, name, role) VALUES (?, ?, ?) RETURNING id').bind(s.id, n, r).first()).id);
+  await seedDemo(req, env, s.id, crew);
+  return json({ ok: true, role: 'photographer' }, 201, { 'set-cookie': await startSession(env, u.id) });
+}
+
+const isDemo = (user) => user?.role === 'photographer' && !!user.email?.endsWith('@demo.local');
+
+// Demo accounts made before the sample photos (empty projects) are brought up to date the next time they are opened.
+async function repairDemo(req, env, user) {
+  const db = env.DB;
+  const has = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
+  if (has) return;
+  const own = await db.prepare('SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? LIMIT 1').bind(user.studio_id).first();
+  if (own) return; // photos uploaded by the person: leave the account as it is
+  const { results: ws } = await db.prepare('SELECT id FROM weddings WHERE studio_id = ?').bind(user.studio_id).all();
+  for (const w of ws) await deleteWedding(env, user, w.id);
+  const { results: cr } = await db.prepare('SELECT id FROM crew WHERE studio_id = ? ORDER BY id LIMIT 4').bind(user.studio_id).all();
+  const crew = cr.map((c) => c.id);
+  while (crew.length < 4) crew.push((await db.prepare("INSERT INTO crew (studio_id, name, role) VALUES (?, 'Arjun Kapoor', 'Photographer') RETURNING id").bind(user.studio_id).first()).id);
+  await seedDemo(req, env, user.studio_id, crew);
+}
+
+async function seedDemo(req, env, studioId, crew) {
+  const db = env.DB;
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   // A mix of shoots: a marathon, a wedding and a corporate summit.
   const weddings = [
     { couple: 'City Half Marathon 2026', kind: 'Sports event', city: 'Mumbai', venue: 'Marine Drive', start: 24, end: 24, client: 'Run Mumbai Club', amount: 90000, status: 'booked',
@@ -174,7 +193,7 @@ async function demo(req, env, user) {
     const row = await db.prepare(
       `INSERT INTO weddings (studio_id, couple, kind, city, venue, start_date, end_date, client_name, package_amount, status, invite_token, guest_code, gallery_token)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-    ).bind(s.id, w.couple, w.kind, w.city, w.venue, day(w.start), day(w.end), w.client, w.amount, w.status, randomHex(16), randomCode(), randomHex(12)).first();
+    ).bind(studioId, w.couple, w.kind, w.city, w.venue, day(w.start), day(w.end), w.client, w.amount, w.status, randomHex(16), randomCode(), randomHex(12)).first();
     const stmts = [];
     for (const [i, [n, d, t]] of w.fns.entries()) {
       const e = await db.prepare('INSERT INTO events (wedding_id, name, date, time, venue) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(row.id, n, day(d), t, w.venue).first();
@@ -202,7 +221,6 @@ async function demo(req, env, user) {
     }
     if (cover) await db.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(cover, row.id).run();
   }
-  return json({ ok: true, role: 'photographer' }, 201, { 'set-cookie': await startSession(env, u.id) });
 }
 
 async function logout(req, env) {
@@ -1123,7 +1141,7 @@ async function api(req, env, url) {
   if ((r = p.match(/^\/watermark\/(\d+)$/)) && m === 'GET') return serveWatermark(env, +r[1]);
   if (p === '/studio/watermark' && m === 'POST') return saveWatermark(req, env, user);
   if (p === '/studio/watermark' && m === 'DELETE') return removeWatermark(env, user);
-  if (p === '/me' && m === 'GET') return me(user, env);
+  if (p === '/me' && m === 'GET') { if (isDemo(user)) await repairDemo(req, env, user); return me(user, env); }
   if ((r = p.match(/^\/invite\/([a-f0-9]{32})$/))) {
     if (m === 'GET') { const w = await readInvite(env, r[1]); return json({ ...w, taken: !!w.client_user_id }); }
     if (m === 'POST') return acceptInvite(req, env, r[1]);
