@@ -3,6 +3,7 @@
 // Works for any shoot: weddings, portraits, events, families, brands.
 import { api, esc, fmtRange, toast, copyText, logoHtml } from '../ui.js';
 import { downloadAll } from '../gallery.js';
+import { layoutHtml, LAYOUT_IDS } from '../layouts.js';
 import { go, session } from '../main.js';
 import { landing } from './landing.js';
 
@@ -32,11 +33,12 @@ export async function galleryPage(app, token) {
   }
   // Design preview from the photographer's Gallery tab: ?d_cover=split&d_font=classic… (changes only this view)
   const q = new URLSearchParams(location.search);
-  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'title', 'subtitle']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
+  for (const k of ['style', 'cover', 'font', 'size', 'gap', 'layout', 'corner', 'title', 'subtitle']) if (q.has('d_' + k) && (k !== 'title' || q.get('d_title'))) g[k] = q.get('d_' + k);
   if (q.has('d_focus')) g.focus = +q.get('d_focus');
   if (q.has('d_cover_id') && g.photos.some((p) => p.id === +q.get('d_cover_id'))) g.cover_id = +q.get('d_cover_id');
   if (q.has('embed')) g.preview = false;
-  document.body.className = `gal gal-${g.style || 'ivory'} gal-f-${g.font || 'modern'} gal-c-${g.cover || 'inset'} gal-s-${g.size || 'regular'} gal-g-${g.gap || 'airy'}`;
+  document.body.className = `gal gal-${g.style || 'ivory'} gal-f-${g.font || 'modern'} gal-c-${g.cover || 'inset'} gal-s-${g.size || 'regular'} gal-g-${g.gap || 'airy'} gal-r-${g.corner || 'square'}`;
+  const layout = LAYOUT_IDS.includes(g.layout) ? g.layout : 'masonry';
   document.title = `${g.title} · ${g.studio}`;
   const src = (p, kind) => `/api/photos/${p.id}/${kind}`;
   const dl = (p) => `/api/photos/${p.id}/full?download=1`;
@@ -90,7 +92,7 @@ export async function galleryPage(app, token) {
   const secTitle = app.querySelector('.gal-sec-title');
 
   // Masonry: put each photo in the shortest column so the order still reads left to right.
-  let cols = 0, list = [];
+  let cols = 0, list = [], drawnW = 0;
   const large = g.size === 'large';
   const colCount = () => (large ? (innerWidth < 640 ? 1 : 2) : innerWidth < 640 ? 2 : innerWidth < 1100 ? 2 : 3);
   const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -40px 0px' });
@@ -103,21 +105,19 @@ export async function galleryPage(app, token) {
       grid.innerHTML = `<p class="gal-empty">${section === 'fav' ? 'Tap the heart on any photo to keep it here.' : 'Photos will appear here soon.'}</p>`;
       return;
     }
-    const heights = Array(cols).fill(0), buckets = [...Array(cols)].map(() => []);
-    list.forEach((p, i) => {
-      const k = heights.indexOf(Math.min(...heights));
-      buckets[k].push([p, i]);
-      heights[k] += (p.height || 3) / (p.width || 2);
-    });
-    grid.style.setProperty('--cols', cols);
-    grid.innerHTML = buckets.map((b) => `<div class="gal-col">${b.map(([p, i]) => `
-      <figure class="gal-ph ${favs.has(p.id) ? 'faved' : ''}" style="aspect-ratio:${p.width || 2}/${p.height || 3}" data-i="${i}">
+    // The layout template the photographer chose (Gallery tab); sizes come from each photo and the screen.
+    drawnW = grid.clientWidth;
+    grid.innerHTML = layoutHtml(layout, list, {
+      width: drawnW, cols, gap: parseFloat(getComputedStyle(grid).columnGap) || 0, phone: innerWidth < 640, large, maxH: innerHeight * 0.86,
+      fig: (p, i, style, cls) => `
+      <figure class="gal-ph ${cls} ${favs.has(p.id) ? 'faved' : ''}" style="${style}" data-i="${i}">
         <img src="${src(p, 'thumb')}" alt="Photo ${i + 1}" loading="lazy" decoding="async" />
         <div class="gal-ph-acts">
           <button data-heart="${p.id}" aria-label="Favourite" aria-pressed="${favs.has(p.id)}">${ICON.heart}</button>
           ${g.download ? `<a href="${dl(p)}" download aria-label="Download">${ICON.down}</a>` : ''}
         </div>
-      </figure>`).join('')}</div>`).join('');
+      </figure>`,
+    });
     grid.querySelectorAll('img').forEach((im) => { if (im.complete) im.classList.add('ld'); else im.onload = () => im.classList.add('ld'); });
     grid.querySelectorAll('.gal-ph').forEach((f) => io.observe(f));
   };
@@ -197,7 +197,7 @@ export async function galleryPage(app, token) {
   // Sticky bar gets a soft background once it reaches the top.
   const onScroll = () => bar.classList.toggle('stuck', bar.getBoundingClientRect().top <= 0.5);
   let rt;
-  const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (colCount() !== cols) draw(); }, 120); };
+  const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (colCount() !== cols || (layout !== 'masonry' && Math.abs(grid.clientWidth - drawnW) > 8)) draw(); }, 120); };
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('resize', onResize);
   cleanup = () => { removeEventListener('scroll', onScroll); removeEventListener('resize', onResize); io.disconnect(); cleanup = null; };

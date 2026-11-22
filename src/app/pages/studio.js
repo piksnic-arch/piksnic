@@ -8,6 +8,7 @@ import {
 } from '../ui.js';
 import { go, logout, session, loadSession } from '../main.js';
 import { gridHtml, lightbox } from '../gallery.js';
+import { layoutHtml, LAYOUTS, LAYOUT_ICON } from '../layouts.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
@@ -647,11 +648,13 @@ async function photosTab(el, d) {
 
 // ---------- Gallery: what the couple, guests and anyone with the link see ----------
 const GOPTS = [
+  ['gallery_layout', 'Layout', LAYOUTS],
   ['gallery_cover', 'Cover', [['inset', 'Inset'], ['full', 'Full screen'], ['split', 'Split']]],
   ['gallery_font', 'Typography', [['modern', 'Modern'], ['classic', 'Classic']]],
   ['gallery_style', 'Colour', [['ivory', 'Light'], ['sand', 'Sand'], ['noir', 'Dark']]],
   ['gallery_size', 'Photo size', [['regular', 'Regular'], ['large', 'Large']]],
   ['gallery_gap', 'Spacing', [['airy', 'Airy'], ['tight', 'Tight']]],
+  ['gallery_corner', 'Corners', [['square', 'Square'], ['soft', 'Rounded']]],
 ];
 const GSWATCH = { ivory: '#fbfaf8', sand: '#f1ece4', noir: '#151514' };
 
@@ -673,8 +676,8 @@ async function galleryTab(el, d) {
       ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as cover"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
         <label class="field"><span>Move the cover photo up or down</span><input type="range" name="gallery_focus" min="0" max="100" value="${w.gallery_focus ?? 50}" /></label>`
         : '<p class="muted small">Upload photos in the Photos tab first, then choose the cover here.</p>'}
-      <div class="gs-opts">${GOPTS.map(([k, l, opts]) => `<div class="gs-opt"><p class="label">${l}</p><div class="gs-seg">${opts.map(([v, n]) =>
-        `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
+      <div class="gs-opts">${GOPTS.map(([k, l, opts]) => `<div class="gs-opt ${k === 'gallery_layout' ? 'wide' : ''}"><p class="label">${l}</p><div class="gs-seg ${k === 'gallery_layout' ? 'gs-lay' : ''}">${opts.map(([v, n]) =>
+        `<button type="button" data-k="${k}" data-v="${v}" class="${design[k] === v ? 'on' : ''}">${k === 'gallery_style' ? `<i style="background:${GSWATCH[v]}"></i>` : ''}${k === 'gallery_layout' ? `<svg viewBox="0 0 22 16" aria-hidden="true">${LAYOUT_ICON[v]}</svg>` : ''}${n}</button>`).join('')}</div></div>`).join('')}</div>
       <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
       <div class="ax"><p class="label">Access keys</p><div class="ax-list"><p class="muted small">Loading…</p></div>
         <div class="btns"><button type="button" class="btn sm ghost" data-ax-new="client">+ Host key</button><button type="button" class="btn sm ghost" data-ax-new="guest">+ Guest key</button></div></div>
@@ -698,15 +701,17 @@ async function galleryTab(el, d) {
   const thumbs = d.photos.slice(0, 12);
   const sync = () => {
     el.querySelector('.gs-link').classList.toggle('off', !f.gallery_on.checked);
-    q.className = `gq gal-${design.gallery_style} gq-c-${design.gallery_cover} gq-f-${design.gallery_font} gq-s-${design.gallery_size} gq-g-${design.gallery_gap}`;
+    q.className = `gq gal-${design.gallery_style} gq-c-${design.gallery_cover} gq-f-${design.gallery_font} gq-s-${design.gallery_size} gq-g-${design.gallery_gap} gq-r-${design.gallery_corner}`;
     const title = f.gallery_title.value.trim() || w.couple;
     q.querySelector('.gq-text b').textContent = title; q.querySelector('.gq-bar b').textContent = title;
     q.querySelector('.gq-text em').textContent = f.gallery_subtitle.value.trim() || fmtRange(w.start_date, w.end_date);
     q.querySelector('.gq-cover').innerHTML = cover ? `<img src="${photoSrc({ id: cover }, 'thumb')}" alt="" style="object-position:50% ${f.gallery_focus?.value ?? 50}%" />` : '';
-    const cols = design.gallery_size === 'large' ? 2 : 3, buckets = [...Array(cols)].map(() => []), h = Array(cols).fill(0);
-    thumbs.forEach((p) => { const k = h.indexOf(Math.min(...h)); buckets[k].push(p); h[k] += (p.height || 3) / (p.width || 2); });
-    q.querySelector('.gq-grid').innerHTML = thumbs.length ? buckets.map((b) => `<div>${b.map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" style="aspect-ratio:${p.width || 2}/${p.height || 3}" />`).join('')}</div>`).join('')
-      : [...Array(cols)].map(() => '<div><i></i><i></i></div>').join('');
+    const cols = design.gallery_size === 'large' ? 2 : 3, gq = q.querySelector('.gq-grid');
+    // The chosen layout drawn small, with this project's photos.
+    gq.innerHTML = thumbs.length ? layoutHtml(design.gallery_layout, thumbs, {
+      width: gq.clientWidth - 2 * (parseFloat(getComputedStyle(q).getPropertyValue('--gg')) || 0), cols, gap: parseFloat(getComputedStyle(q).getPropertyValue('--gg')) || 0, phone: false, large: design.gallery_size === 'large',
+      fig: (p, i, style, cls) => `<figure class="gq-ph ${cls}" style="${style}"><img src="${photoSrc(p, 'thumb')}" alt="" /></figure>`,
+    }) : [...Array(cols)].map(() => '<div><i></i><i></i></div>').join('');
     el.querySelector('[data-full]').href = previewUrl();
   };
   f.addEventListener('input', sync);

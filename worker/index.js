@@ -628,6 +628,7 @@ async function updateWedding(req, env, user, id) {
   const pick = (k, opts) => { if (k in b) { sets.push(k + ' = ?'); vals.push(opts.includes(b[k]) ? b[k] : opts[0]); } };
   pick('gallery_cover', ['inset', 'full', 'split']); pick('gallery_font', ['modern', 'classic']);
   pick('gallery_size', ['regular', 'large']); pick('gallery_gap', ['airy', 'tight']);
+  pick('gallery_layout', ['masonry', 'grid', 'portrait', 'mosaic', 'rows', 'editorial', 'story']); pick('gallery_corner', ['square', 'soft']);
   if ('kind' in b) { sets.push('kind = ?'); vals.push(str(b.kind, 40) || 'Wedding'); }
   if ('gallery_focus' in b) { sets.push('gallery_focus = ?'); vals.push(Math.max(0, Math.min(100, int(b.gallery_focus)))); }
   for (const k of ['gallery_on', 'gallery_download']) if (k in b) { sets.push(`${k} = ?`); vals.push(b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'on' ? 1 : 0); }
@@ -872,7 +873,7 @@ async function galleryView(env, user, token) {
   const coverId = w.cover_photo_id && all.some((p) => p.id === w.cover_photo_id) ? w.cover_photo_id : photos[0]?.id || null;
   return json({
     title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
-    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, kind: w.kind,
+    studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, layout: w.gallery_layout, corner: w.gallery_corner, kind: w.kind,
     download: !!w.gallery_download && (a.owner || a.download),
     cover_id: coverId, shared: !!w.gallery_on, preview: a.owner && !w.gallery_on,
     sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,

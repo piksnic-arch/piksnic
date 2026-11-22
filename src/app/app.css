@@ -1046,3 +1046,29 @@ p.switch .pk-name{display:inline-block}
 .gal-key input{padding:10px 12px;border:1px solid rgba(0,0,0,.18);border-radius:4px;font:inherit;min-width:0}
 .gal-missing .gal-send{display:inline-block;margin-top:6px;text-decoration:none}
 .ax-key b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500;letter-spacing:.06em;color:#fff}
+
+/* Gallery layout templates (src/app/layouts.js): shared by the client gallery and the Gallery tab preview */
+.gal-grid{--lg:var(--g-gap)}
+.gal-grid>.lay{grid-column:1/-1}
+.gq-grid{--lg:var(--gg)}
+.gq-grid>.lay{flex:1;min-width:0}
+.lay.lay-cols{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:var(--lg);align-items:start}
+.lay .lay-col{display:flex;flex-direction:column;gap:var(--lg);min-width:0}
+.lay.lay-rows{display:flex;flex-direction:column;gap:var(--lg)}
+.lay .lay-row{display:flex;gap:var(--lg);width:100%;margin:0 auto}
+.lay .lay-row>*{flex-basis:0;flex-shrink:1;min-width:0}
+.lay.lay-story{gap:calc(var(--lg) * 2.4)}
+.lay.lay-editorial{gap:var(--lg)}
+.lay.lay-editorial .lay-row.one{margin:calc(var(--lg) * .8) auto}
+.lay.lay-mosaic{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));grid-auto-rows:var(--rowh);grid-auto-flow:row dense;gap:var(--lg)}
+.lay.lay-mosaic>.w2{grid-column:span 2}
+.lay.lay-mosaic>.h2{grid-row:span 2}
+.lay.lay-mosaic>*{height:100%}
+.gq-ph{margin:0;overflow:hidden;background:rgba(127,127,127,.2)}
+.gq-ph img{width:100%;height:100%;object-fit:cover;display:block}
+body.gal-r-soft .gal-ph{border-radius:12px;transform:translateZ(0)}
+.gq-r-soft .gq-ph{border-radius:4px}
+@media(max-width:640px){body.gal-r-soft .gal-ph{border-radius:9px}}
+.gs-opt.wide{grid-column:1/-1}
+.gs-lay svg{width:22px;height:16px;fill:rgba(255,255,255,.22);stroke:currentColor;stroke-width:.8;flex:none}
+.gs-lay button.on svg{fill:rgba(255,255,255,.5)}
