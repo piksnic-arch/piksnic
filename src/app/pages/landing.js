@@ -63,7 +63,7 @@ export function landing(app, session, shared = false) {
       </svg>
       <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
       ${chip('cloud', 'Cloud photo storage', 240, 20, 'l')}${chip('face', 'Face recognition', 222, 85, 'l')}${chip('brand', 'Custom branding', 214, 150, 'l')}${chip('chip', 'AI powered', 222, 215, 'l')}${chip('qr', 'QR sharing', 240, 280, 'l')}
-      ${chip('gallery', 'Client galleries', 520, 20, 'r')}${chip('share', 'Photo sharing', 538, 85, 'r')}${chip('bell', 'Automated reminders', 546, 150, 'r')}${chip('heart', 'Favourites & picks', 538, 215, 'r')}${chip('cal', 'Event management', 520, 280, 'r')}
+      ${chip('bell', 'Automated reminders', 520, 20, 'r')}${chip('heart', 'Favourites & picks', 538, 85, 'r')}${chip('gallery', 'Client galleries', 546, 150, 'r')}${chip('cal', 'Event management', 538, 215, 'r')}${chip('share', 'Photo sharing', 520, 280, 'r')}
     </div>
     <a class="lx-scroll" href="#features" aria-label="See features"><span></span></a>
   </section>
