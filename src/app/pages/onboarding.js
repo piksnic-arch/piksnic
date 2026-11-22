@@ -23,8 +23,9 @@ const dots = (n, of) => `<div class="ob-dots" aria-label="Step ${n} of ${of}">${
 
 export function signupFlow(app) {
   const as = new URLSearchParams(location.search).get('as');
-  if (as === 'photographer' || as === 'client') return roleForm(app, as);
-  if (as === 'guest') return guestStep(app);
+  const gallery = new URLSearchParams(location.search).has('gallery');
+  if (as === 'photographer') return roleForm(app, as);
+  if (as === 'client' || as === 'guest') return keyForm(app, as);
   frame(app, `
     ${dots(1, 3)}
     <p class="ob-eye">Welcome to <span class="pk-name">piksnic</span></p>
@@ -37,15 +38,15 @@ export function signupFlow(app) {
     </div>
     <p class="ob-alt">Already have an account? <a href="/login" data-link>Log in</a></p>`);
   app.querySelectorAll('[data-role]').forEach((b) => (b.onclick = () => {
-    history.pushState({ ob: 1 }, '', '/signup?as=' + b.dataset.role);
-    b.dataset.role === 'guest' ? guestStep(app) : roleForm(app, b.dataset.role);
+    history.pushState({ ob: 1 }, '', '/signup?as=' + b.dataset.role + (gallery ? '&gallery=1' : ''));
+    b.dataset.role === 'photographer' ? roleForm(app, 'photographer') : keyForm(app, b.dataset.role);
   }));
 }
 
 // Back to "Who are you?": use the browser history when we came from it, otherwise go there directly.
 function toPicker(app) {
   if (history.state?.ob) history.back();
-  else { history.replaceState(null, '', '/signup'); signupFlow(app); }
+  else { history.replaceState(null, '', '/signup' + (new URLSearchParams(location.search).has('gallery') ? '?gallery=1' : '')); signupFlow(app); }
 }
 
 function roleForm(app, role) {
@@ -128,28 +129,35 @@ function placeFor(v) {
   return code.length >= 4 && code.length <= 12 ? '/a/' + code : null;
 }
 
-function guestStep(app) {
+// Client/host: name, email and the host access key. Guest: name and the guest access key.
+// The server only accepts a host key here as a host and a guest key as a guest.
+function keyForm(app, role) {
+  const host = role === 'client';
   frame(app, `
     ${dots(2, 2)}
     <button type="button" class="ob-back" data-back aria-label="Back">←</button>
-    <p class="ob-eye">Guest</p>
-    <h1 class="ob-h">Find your photos</h1>
-    <p class="ob-sub">Scan the QR code at the event with your phone camera, or enter the code or link you were sent. You’ll make a quick account so only you see your photos.</p>
+    <p class="ob-eye">${host ? 'Client or host' : 'Guest'}</p>
+    <h1 class="ob-h">${host ? 'Open your gallery' : 'See the photos'}</h1>
+    <p class="ob-sub">Enter the ${host ? 'host' : 'guest'} access key your photographer gave you.</p>
     <form novalidate>
-      ${field('Code or link', 'code', { required: true, placeholder: 'e.g. K7M2QX', attrs: 'autocomplete="off" autocapitalize="characters"' })}
+      ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
+      ${host ? field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' }) : ''}
+      ${field(host ? 'Host access key' : 'Guest access key', 'key', { required: true, placeholder: 'e.g. 7KQ2-M9XA-4HPD', attrs: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}
       <p class="form-error" role="alert"></p>
-      <button class="btn dark lg full" type="submit">Open my photos</button>
+      <button class="btn dark lg full" type="submit">${host ? 'Open my gallery' : 'Open the photos'}</button>
     </form>`);
   app.querySelector('[data-back]').onclick = () => toPicker(app);
-  const f = app.querySelector('form'), err = f.querySelector('.form-error');
+  const f = app.querySelector('form'), err = f.querySelector('.form-error'), btn = f.querySelector('[type=submit]');
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const to = placeFor(f.code.value);
-    if (!to) { err.textContent = 'That code doesn’t look right. It is 6 letters and numbers, like K7M2QX.'; return; }
-    if (to.startsWith('/a/')) {
-      try { await api('/access/' + to.slice(3)); } catch (ex) { err.textContent = ex.status === 404 ? 'We couldn’t find that code. Please check it and try again.' : ex.message; return; }
-    }
-    go(to);
+    err.textContent = '';
+    const bad = [...f.querySelectorAll('[required]')].find((x) => !x.value.trim());
+    if (bad) { err.textContent = `Please fill in “${bad.closest('.field').querySelector('span').textContent}”`; bad.focus(); return; }
+    btn.disabled = true;
+    try {
+      const r = await api('/enter', { method: 'POST', body: { role, name: f.name.value, email: f.email?.value || '', key: f.key.value } });
+      go(r.dest, { replace: true });
+    } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
   });
 }
 

@@ -13,7 +13,7 @@ export async function guestPage(app, code) {
   try { w = await api('/g/' + code); }
   catch (ex) {
     // Not logged in: the guest code is also the event's guest access key (quick sign-up or log in there).
-    if (ex.status === 401) return go('/a/' + code, { replace: true });
+    if (ex.status === 401 || ex.status === 403) return go('/signup?gallery=1', { replace: true });
     app.innerHTML = `<main class="center-page"><h1 class="display">${ex.status === 403 ? 'Private photos' : 'Wedding not found'}</h1><p class="muted">${esc(ex.message)}</p><a class="btn dark" href="/find" data-link>Enter an access key</a></main>`;
     return;
   }

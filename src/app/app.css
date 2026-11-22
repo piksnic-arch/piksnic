@@ -1045,3 +1045,4 @@ p.switch .pk-name{display:inline-block}
 .gal-key{display:flex;gap:8px;justify-content:center;margin-top:14px}
 .gal-key input{padding:10px 12px;border:1px solid rgba(0,0,0,.18);border-radius:4px;font:inherit;min-width:0}
 .gal-missing .gal-send{display:inline-block;margin-top:6px;text-decoration:none}
+.ax-key b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500;letter-spacing:.06em;color:#fff}

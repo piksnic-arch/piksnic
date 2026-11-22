@@ -21,19 +21,12 @@ let cleanup = null;
 export async function galleryPage(app, token) {
   cleanup?.();
   let g;
-  // Old private client links (?k=…) now go through the access page (log in, then straight back here).
-  const key = new URLSearchParams(location.search).get('k') || '';
-  if (key) return go('/a/' + key, { replace: true });
   try { g = await api('/gallery/' + token); }
   catch (ex) {
+    // No access yet: "Who are you?", where a client/host or guest enters their own access key.
+    if (ex.status === 401 || ex.status === 403) return go('/signup?gallery=1', { replace: true });
     document.body.className = 'gal gal-ivory';
-    const next = encodeURIComponent(location.pathname + location.search);
-    app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Private gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1>
-      ${ex.status === 401 ? `<p>Log in with the account you made from your photographer's link.</p><p><a class="gal-send" href="/login?next=${next}" data-link>Log in</a></p>`
-        : ex.status === 403 ? `<p>Open the access link your photographer sent you, or enter its key.</p>
-          <form class="gal-key"><input name="k" placeholder="Access key" autocomplete="off" aria-label="Access key" /><button class="gal-send">Continue</button></form>`
-        : '<p>Please check the link with your photographer.</p>'}</main>`;
-    app.querySelector('.gal-key')?.addEventListener('submit', (e) => { e.preventDefault(); const k = e.target.k.value.trim().replace(/^.*\/a\//, '').replace(/[^A-Za-z0-9]/g, ''); if (k) go('/a/' + k); });
+    app.innerHTML = `<main class="gal-missing"><p class="gal-eyebrow">Gallery</p><h1>${esc(ex.message || 'Gallery not found')}</h1><p>Please check the link with your photographer.</p></main>`;
     return;
   }
   // Design preview from the photographer's Gallery tab: ?d_cover=split&d_font=classic… (changes only this view)
@@ -185,7 +178,7 @@ export async function galleryPage(app, token) {
   if (sendBtn) sendBtn.onclick = async () => {
     if (!favs.size) return toast('Tap the heart on the photos you love first');
     try {
-      const r = await api(`/gallery/${token}/picks`, { method: 'POST', body: { key, ids: [...favs] } });
+      const r = await api(`/gallery/${token}/picks`, { method: 'POST', body: { ids: [...favs] } });
       sent = true; sendBtn.disabled = true; sendBtn.textContent = sendLabel();
       toast(`Thank you! ${r.picks} favourites sent to ${g.studio}`);
     } catch (ex) { toast(ex.message); }

@@ -1,7 +1,7 @@
 // Page router: one page app, real addresses (/, /login, /studio/…, /couple, /g/CODE).
 import { api, toast } from './ui.js';
-import { landing, findWedding } from './pages/landing.js';
-import { loginPage, invitePage, accessPage } from './pages/auth.js';
+import { landing } from './pages/landing.js';
+import { loginPage, invitePage } from './pages/auth.js';
 import { signupFlow } from './pages/onboarding.js';
 import { studioPage } from './pages/studio.js';
 import { couplePage } from './pages/couple.js';
@@ -45,11 +45,12 @@ export async function render() {
   document.body.style.removeProperty('--glass-photo');
 
   if (path === '/') return landing(app, session);
-  if (path === '/find') return findWedding(app);
+  // Shared links and codes all lead to "Who are you?"; clients/hosts and guests enter their own access key there.
+  if (path === '/find') return go('/signup?as=guest&gallery=1', { replace: true });
   if (path === '/login') return user ? go(homeFor(user), { replace: true }) : loginPage(app);
-  if (path === '/signup') return user ? go(homeFor(user), { replace: true }) : signupFlow(app);
+  if (path === '/signup') return user && !new URLSearchParams(location.search).has('gallery') ? go(homeFor(user), { replace: true }) : signupFlow(app);
   if (parts[0] === 'invite' && parts[1]) return invitePage(app, parts[1]);
-  if (parts[0] === 'a' && parts[1]) return accessPage(app, parts[1]);
+  if (parts[0] === 'a' && parts[1]) return go('/signup?gallery=1', { replace: true });
   if (parts[0] === 'g' && parts[1]) return guestPage(app, parts[1].toUpperCase());
   if (parts[0] === 'p' && parts[1]) return galleryPage(app, parts[1].toLowerCase());
 
