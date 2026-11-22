@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="460 588 1088 318" fill="#fff" stroke="#fff">
+<g stroke="none">
+<path fill-rule="evenodd" d="M565 648a97 97 0 1 1 0 194a97 97 0 1 1 0-194zm0 53a44 44 0 1 0 0 88a44 44 0 1 0 0-88z"/>
+<rect x="468" y="745" width="53" height="158"/>
+<rect x="683" y="656" width="56" height="180"/><circle cx="710" cy="615" r="33"/>
+<rect x="765" y="594" width="55" height="242"/>
+<path d="M819 700L870 656H942L846 778H819Z"/><path d="M819 772L856 730L942 836H872L819 790Z"/>
+<rect x="1297" y="656" width="57" height="180"/><circle cx="1326" cy="615" r="33"/>
+</g>
+<g fill="none" stroke-width="54">
+<path d="M1134 836V737a58 58 0 0 1 116 0V836"/>
+<path d="M1519 702A68 68 0 1 0 1519 788" stroke-width="56"/>
+<path d="M1066 693C1044 673 1004 670 985 683C960 699 966 726 996 735L1036 748C1070 759 1071 797 1046 811C1022 825 982 822 959 800"/>
+</g>
+</svg>

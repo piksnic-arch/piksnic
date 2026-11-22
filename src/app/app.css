@@ -843,7 +843,7 @@ body.guest-gal .link{color:var(--g-ink)}
 /* piksnic logo */
 .pk-logo{display:inline-flex;align-items:center;gap:.42em;line-height:1;color:inherit}
 .pk-icon{height:1.05em;width:auto;flex:none;overflow:visible}
-.pk-word{font-family:'Lexend',system-ui,sans-serif;font-weight:800;letter-spacing:0;font-size:1.2em}
+.pk-word{height:1.15em;width:3.93em}
 .wordmark .pk-logo{font-size:17px}
 .fr-brand .pk-logo{font-size:16px}
 .gal-made{margin-top:18px;display:inline-flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.08em;color:var(--g-mute);text-decoration:none;opacity:.8}
@@ -993,9 +993,11 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 @keyframes wlline{to{transform:scaleX(1)}}
 @media (prefers-reduced-motion:reduce){.wl,.wl-eye,.wl-name span,.wl-line{animation-duration:.01s!important;animation-delay:0s!important}}
 
-/* The name "piksnic" in running text: always the logo's wordmark style (Lexend 800, lowercase), whatever surrounds it */
-.pk-name{font-family:'Lexend',system-ui,sans-serif!important;font-weight:800!important;font-style:normal!important;letter-spacing:0!important;text-transform:none!important;font-size:1.12em;line-height:1;white-space:nowrap}
-.lx-foot .pk-name,.ob-eye .pk-name,.wl-eye .pk-name{font-size:1.2em;vertical-align:-.04em}
+/* The name "piksnic" in running text: always the logo's drawn wordmark, whatever surrounds it */
+.pk-name{height:1.02em;width:3.49em;vertical-align:-.23em;margin:0 .06em}
+/* Both draw the exact piksnic wordmark (public/piksnic-word.svg) in the current text colour; the word stays as hidden text for screen readers and copy */
+.pk-word,.pk-name{display:inline-block;flex:none;overflow:hidden;white-space:nowrap;text-indent:110%;color:inherit;background:currentColor;-webkit-mask:url(/piksnic-word.svg) 0 0/100% 100% no-repeat;mask:url(/piksnic-word.svg) 0 0/100% 100% no-repeat}
+.lx-foot .pk-name,.ob-eye .pk-name,.wl-eye .pk-name{font-size:1.2em}
 .wl-eye .pk-name{margin-left:.12em}
 
 /* Landing: compact testimonials strip */
