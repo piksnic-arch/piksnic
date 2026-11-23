@@ -44,16 +44,26 @@ const usageJson = (u) => ({ plan: u.plan, billing: u.billing, lifetime: u.lifeti
 //   in the current paid period are carried over, so changing plan never creates extra upload credits.
 // - renew (same plan, next period paid): uploads used reset to 0; stored photos keep counting.
 // - cancel: the plan runs to the end of its paid period, then Free rules apply. Nothing is deleted, ever.
-const addPeriod = (from, billing) => { const d = new Date(from + 'T00:00:00Z'); if (billing === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1); else d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+const addPeriod = (from, billing) => {
+  const d = new Date(from + 'T00:00:00Z'), day = d.getUTCDate();
+  d.setUTCDate(1);
+  if (billing === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1); else d.setUTCMonth(d.getUTCMonth() + 1);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last) - 1);
+  return d.toISOString().slice(0, 10);
+};
 async function applyPlan(env, studioId, kind, { plan, billing = 'monthly', amount = 0, ref = '', storedLimit, uploadLimit } = {}) {
   const s = await env.DB.prepare('SELECT * FROM studios WHERE id = ?').bind(studioId).first();
   need(s, 404, 'Studio not found');
+  need(['start', 'change', 'renew', 'cancel'].includes(kind), 400, 'Unknown plan event');
+  if (ref && await env.DB.prepare('SELECT 1 FROM plan_events WHERE studio_id = ? AND ref = ?').bind(studioId, ref).first()) return;
   const db = env.DB, ev = (p, b) => db.prepare('INSERT INTO plan_events (studio_id, kind, plan, billing, amount, ref) VALUES (?, ?, ?, ?, ?, ?)').bind(studioId, kind, p, b, amount, ref);
   if (kind === 'cancel') return db.batch([db.prepare("UPDATE studios SET plan_status = 'cancelled' WHERE id = ?").bind(studioId), ev(s.plan, s.billing)]);
   if (kind === 'renew') {
     need(s.plan !== 'free', 400, 'Nothing to renew');
-    // The next period follows on from the current one (or starts today if it had already ended).
-    const from = s.period_end && s.period_end >= today() ? nextDay(s.period_end) : today();
+    // No early credit reset. A future payment integration must queue prepaid renewals until the period ends.
+    need(!s.period_end || s.period_end < today(), 400, 'The current billing period has not ended yet');
+    const from = today();
     return db.batch([db.prepare("UPDATE studios SET plan_status = 'active', period_start = ?, period_end = ?, period_uploads = 0 WHERE id = ?").bind(from, addPeriod(from, s.billing), studioId), ev(s.plan, s.billing)]);
   }
   need(plan in PLANS && plan !== 'free', 400, 'Unknown plan');
@@ -1068,15 +1078,27 @@ async function uploadPhoto(req, env, user, wid) {
     ? `Your free plan stores up to ${n(u.stored)} photos. Upgrade to upload more.`
     : `Your plan stores up to ${n(u.stored)} photos at once. Delete some photos or upgrade to upload more.`);
   const counter = u.lifetime ? 'uploads_used' : 'period_uploads';
-  const used = await env.DB.prepare(`UPDATE studios SET uploads_used = uploads_used + 1, period_uploads = period_uploads + ${u.lifetime ? 0 : 1}
-    WHERE id = ? AND ${counter} < ? AND ${STORED_SQL} < ? RETURNING id`).bind(w.studio_id, u.uploads, w.studio_id, u.stored).first();
-  if (!used) throw new HttpError(403, u.lifetime
-    ? `You have used all ${n(u.uploads)} free photo uploads. Upgrade to upload more.`
-    : `You have used all ${n(u.uploads)} photo uploads for this billing period. They renew on ${nextDay(u.period_end)}; upgrade to upload more now.`);
-  try { return await savePhoto(env, w, wid, form, fullBuf, thumbBuf); }
+  const slot = randomHex(16), now = Date.now();
+  const reserved = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO upload_slots (token, studio_id, expires_at)
+      SELECT ?, id, ? FROM studios WHERE id = ? AND ${counter} < ?
+      AND ${STORED_SQL} + (SELECT COUNT(*) FROM upload_slots WHERE studio_id = ? AND expires_at > ?) < ?`)
+      .bind(slot, now + 600_000, w.studio_id, u.uploads, w.studio_id, w.studio_id, now, u.stored),
+    env.DB.prepare(`UPDATE studios SET uploads_used = uploads_used + 1, period_uploads = period_uploads + ${u.lifetime ? 0 : 1}
+      WHERE id = ? AND changes() = 1`).bind(w.studio_id),
+  ]);
+  if (!reserved[0].meta.changes) {
+    const current = await uploadsOf(env, w.studio_id);
+    if (current.uploadsLeft > 0) throw new HttpError(403, 'Photo storage is full or other uploads are still finishing. Wait for them to finish, delete photos or upgrade.');
+    throw new HttpError(403, u.lifetime
+      ? `You have used all ${n(u.uploads)} free photo uploads. Upgrade to upload more.`
+      : `You have used all ${n(u.uploads)} photo uploads for this billing period. They renew on ${nextDay(u.period_end)}; upgrade to upload more now.`);
+  }
+  try { return await savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, u.stored); }
   catch (e) { await env.DB.prepare(`UPDATE studios SET uploads_used = MAX(0, uploads_used - 1), period_uploads = MAX(0, period_uploads - ${u.lifetime ? 0 : 1}) WHERE id = ?`).bind(w.studio_id).run(); throw e; }
+  finally { await env.DB.prepare('DELETE FROM upload_slots WHERE token = ? OR expires_at <= ?').bind(slot, Date.now()).run(); }
 }
-async function savePhoto(env, w, wid, form, fullBuf, thumbBuf) {
+async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit) {
   let eventId = int(form.get('event_id')) || null;
   if (eventId) {
     const ok = await env.DB.prepare('SELECT 1 FROM events WHERE id = ? AND wedding_id = ?').bind(eventId, wid).first();
@@ -1087,9 +1109,19 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf) {
   faces = Array.isArray(faces) ? faces.slice(0, 60).map(b64ToDescriptor) : [];
   // Files go to the cloud bucket first, so a photo row never exists without its files.
   const key = s3On(env) ? `photos/${w.studio_id}/${wid}/${randomHex(12)}` : '';
-  if (key) await Promise.all([s3Put(env, `${key}-full.jpg`, fullBuf), s3Put(env, `${key}-thumb.jpg`, thumbBuf)]);
-  const p = await env.DB.prepare('INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
-    .bind(wid, eventId, str(form.get('filename'), 120), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength).first();
+  let p;
+  try {
+  if (key) {
+    const writes = await Promise.allSettled([s3Put(env, `${key}-full.jpg`, fullBuf), s3Put(env, `${key}-thumb.jpg`, thumbBuf)]);
+    const failed = writes.find((r) => r.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+  // A slow/abandoned upload must not consume an expired reservation or exceed active storage.
+  p = await env.DB.prepare(`INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM upload_slots WHERE token = ? AND expires_at > ?)
+      AND ${STORED_SQL} < ? RETURNING id`)
+    .bind(wid, eventId, str(form.get('filename'), 120), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength, slot, Date.now(), w.studio_id, storedLimit).first();
+  need(p, 409, 'This upload could not reserve photo storage. Please try again.');
   const rows = [
     ...(key ? [] : [
       env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', fullBuf),
@@ -1100,6 +1132,16 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf) {
   if (rows.length) await env.DB.batch(rows);
   if (!w.cover_photo_id) await env.DB.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(p.id, wid).run();
   return json({ id: p.id, faces: faces.length }, 201);
+  } catch (e) {
+    if (p) await env.DB.batch([
+      env.DB.prepare('DELETE FROM photo_blobs WHERE photo_id = ?').bind(p.id),
+      env.DB.prepare('DELETE FROM faces WHERE photo_id = ?').bind(p.id),
+      env.DB.prepare('UPDATE weddings SET cover_photo_id = NULL WHERE cover_photo_id = ?').bind(p.id),
+      env.DB.prepare('DELETE FROM photos WHERE id = ?').bind(p.id),
+    ]);
+    if (key) await s3Delete(env, [`${key}-full.jpg`, `${key}-thumb.jpg`]).catch((err) => console.error('upload cleanup failed', err));
+    throw e;
+  }
 }
 async function deletePhoto(env, user, id) {
   requirePhotographer(user);
