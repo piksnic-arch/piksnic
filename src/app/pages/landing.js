@@ -1,6 +1,7 @@
 // Public pages: the landing page with "Get started", and "Find your wedding photos" for guests.
 import { api, toast, logoHtml } from '../ui.js';
 import { go, loadSession } from '../main.js';
+import { FREE, PAID, ENTERPRISE } from '../plans.js';
 
 // Sample testimonials (placeholders until real customer quotes are in)
 const REVIEWS = [
@@ -35,7 +36,12 @@ export function landing(app, session, shared = false) {
   const ic = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
   const chip = (k, label, x, y, side) => `<span class="lx-chip ${side}" style="--x:${x}px;--y:${y}px">${ic(k)}${label}</span>`;
   const cell = (k, h, t) => `<div class="lx-cell"><i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i>${ic(k)}<h3>${h}</h3><p>${t}</p></div>`;
-  const plan = (h, price, per, t, on) => `<div class="lx-cell lx-plan ${on ? 'on' : ''}"><i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i><h3>${h}</h3><p class="lx-price">${price}<small>${per}</small></p><p>${t}</p></div>`;
+  const plan = (h, price, per, t, on, bill = '') => `<div class="lx-cell lx-plan ${on ? 'on' : ''}" ${bill}><i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i><h3>${h}${on ? '<span class="lx-pop">Most popular</span>' : ''}</h3><p class="lx-price">${price}<small>${per}</small></p><p>${t}</p></div>`;
+  const inr = (n) => n.toLocaleString('en-IN');
+  // Each paid card carries both prices; the Monthly / Yearly toggle swaps them.
+  const billOf = (p, b) => ({ price: `₹${inr(p[b].price)}`, per: b === 'monthly' ? '/month' : '/year', text: `${inr(p[b].photos)} photos.` });
+  const paid = (p) => { const m = billOf(p, 'monthly'), y = billOf(p, 'yearly');
+    return plan(p.name, m.price, m.per, m.text, p.popular, `data-plan="${p.id}" data-m='${JSON.stringify(m)}' data-y='${JSON.stringify(y)}'`); };
   app.innerHTML = `
   <div class="lx-bg" aria-hidden="true"></div>
   <section class="lx-hero">
@@ -87,11 +93,13 @@ export function landing(app, session, shared = false) {
     <div class="lx-pricing" id="pricing">
       <p class="lx-eye"><i></i>Pricing</p>
       <h2>Simple pricing in rupees.</h2>
-      <div class="lx-grid three">
-        ${plan('Starter', '₹0', '', '2 projects, 2,000 photos. Free forever.')}
-        ${plan('Studio', '₹4,990', '/year', 'Unlimited projects, 1,00,000 photos, face recognition.', true)}
-        ${plan('Pro', '₹12,990', '/year', '5,00,000 photos, team logins, your own branding.')}
+      <div class="lx-bill" role="group" aria-label="Billing period"><button type="button" class="on" data-bill="m" aria-pressed="true">Monthly</button><button type="button" data-bill="y" aria-pressed="false">Yearly</button></div>
+      <div class="lx-grid five">
+        ${plan(FREE.name, '₹0', '', `${inr(FREE.photos)} photos. Free forever.`, false, 'data-plan="free"')}
+        ${PAID.map(paid).join('')}
+        ${plan(ENTERPRISE.name, 'Custom', '', 'Custom photos and pricing.', false, 'data-plan="enterprise"')}
       </div>
+      <p class="lx-gst">Prices exclude GST.</p>
       <a class="lx-btn light" href="/signup" data-link>Get started free</a>
     </div>
 
@@ -111,6 +119,14 @@ export function landing(app, session, shared = false) {
     </footer>
   </section>`;
 
+  app.querySelectorAll('[data-bill]').forEach((btn) => btn.addEventListener('click', () => {
+    app.querySelectorAll('[data-bill]').forEach((x) => { x.classList.toggle('on', x === btn); x.setAttribute('aria-pressed', String(x === btn)); });
+    app.querySelectorAll('.lx-plan[data-m]').forEach((c) => {
+      const v = JSON.parse(c.dataset[btn.dataset.bill]);
+      c.querySelector('.lx-price').innerHTML = `${v.price}<small>${v.per}</small>`;
+      c.querySelector('.lx-price + p').textContent = v.text;
+    });
+  }));
   app.querySelector('[data-demo]')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Setting up…';
     try {

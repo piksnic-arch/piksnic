@@ -6,7 +6,25 @@ const SESSION_DAYS = 30;
 const MATCH_THRESHOLD = 0.45; // face distance; lower is stricter (same person ~0.1–0.4, lookalikes ~0.5)
 const MAX_FULL_BYTES = 1_900_000;
 const FREE_STORAGE_GB = 2; // storage meter for free studios (paid plans raise studios.storage_gb)
-// Free photographers: a lifetime number of uploads (studios.upload_limit, default 1000); deleting never gives them back.
+// Plans (shown on the pricing section from src/app/plans.js; keep the photo numbers the same). Prices in rupees, excluding GST.
+// photos = photo uploads allowed (studios.uploads_used only goes up; deleting never gives uploads back).
+// A studio's plan and billing are studios.plan / studios.billing; Enterprise uses its own studios.upload_limit.
+const PLANS = {
+  free: { photos: 1100 },
+  starter: { monthly: { price: 499, photos: 15000 }, yearly: { price: 3299, photos: 20000 } },
+  pro: { monthly: { price: 799, photos: 30000 }, yearly: { price: 4699, photos: 50000 } },
+  studio: { monthly: { price: 1599, photos: 60000 }, yearly: { price: 6999, photos: 100000 } },
+  enterprise: { custom: true },
+};
+const uploadLimit = (s) => {
+  const p = PLANS[s.plan] || PLANS.free;
+  if (p.custom) return s.upload_limit;
+  return p.photos ?? p[s.billing === 'yearly' ? 'yearly' : 'monthly'].photos;
+};
+const uploadsOf = async (env, studioId) => {
+  const s = await env.DB.prepare('SELECT plan, billing, upload_limit, uploads_used, storage_gb FROM studios WHERE id = ?').bind(studioId).first();
+  return { limit: uploadLimit(s), used: s.uploads_used, plan: s.plan in PLANS ? s.plan : 'free', storage_gb: s.storage_gb };
+};
 
 // ---------- helpers ----------
 const json = (data, status = 200, headers = {}) =>
@@ -214,7 +232,7 @@ async function signup(req, env) {
   const { hash, salt } = await hashPassword(password);
   let u;
   if (role === 'photographer') {
-    const s = await env.DB.prepare(`INSERT INTO studios (name, phone, city, website, storage_gb) VALUES (?, ?, ?, ?, ${FREE_STORAGE_GB}) RETURNING id`)
+    const s = await env.DB.prepare(`INSERT INTO studios (name, phone, city, website, storage_gb, upload_limit) VALUES (?, ?, ?, ?, ${FREE_STORAGE_GB}, ${PLANS.free.photos}) RETURNING id`)
       .bind(studio, phone, str(b.city, 60), str(b.website, 120)).first();
     u = await env.DB.prepare(
       "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, ?, ?, 'photographer', ?, ?, ?) RETURNING id"
@@ -250,7 +268,7 @@ async function demo(req, env, user) {
   const db = env.DB;
   // Same browser, same demo account: anything uploaded there is still there next time.
   if (isDemo(user)) { await repairDemo(req, env, user); return json({ ok: true, role: 'photographer' }); }
-  const s = await db.prepare(`INSERT INTO studios (name, phone, upi_id, storage_gb) VALUES ('Demo Studio', '9800000000', 'demostudio@upi', ${FREE_STORAGE_GB}) RETURNING id`).first();
+  const s = await db.prepare(`INSERT INTO studios (name, phone, upi_id, storage_gb, upload_limit) VALUES ('Demo Studio', '9800000000', 'demostudio@upi', ${FREE_STORAGE_GB}, ${PLANS.free.photos}) RETURNING id`).first();
   const { hash, salt } = await hashPassword(randomHex(16));
   const u = await db.prepare(
     "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, 'Vivek', '', 'photographer', ?, ?, ?) RETURNING id"
@@ -764,8 +782,10 @@ async function storage(env, user) {
          + (SELECT COALESCE(SUM(p.thumb_bytes),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key != '') AS thumb_bytes
      FROM weddings w WHERE w.studio_id = ? ORDER BY bytes DESC`
   ).bind(user.studio_id).all();
-  const s = await env.DB.prepare('SELECT storage_gb, upload_limit, uploads_used FROM studios WHERE id = ?').bind(user.studio_id).first();
-  return json({ weddings: results, quota_bytes: s.storage_gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0), upload_limit: s.upload_limit, uploads_used: s.uploads_used });
+  const u = await uploadsOf(env, user.studio_id);
+  // Paid plans: room for the plan's photos at up to 2 MB each.
+  const gb = u.plan === 'free' ? u.storage_gb : Math.max(u.storage_gb, Math.ceil(u.limit / 500));
+  return json({ weddings: results, quota_bytes: gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0), upload_limit: u.limit, uploads_used: u.used, plan: u.plan });
 }
 
 const WEDDING_FIELDS = ['couple', 'city', 'venue', 'start_date', 'end_date', 'client_name', 'client_phone', 'client_email', 'status'];
@@ -810,7 +830,8 @@ async function weddingDetail(env, user, id) {
      FROM guests g WHERE g.wedding_id = ? ORDER BY g.id DESC LIMIT 100`
   ).bind(id).all();
   const clientUser = w.client_user_id ? await env.DB.prepare('SELECT name, email FROM users WHERE id = ?').bind(w.client_user_id).first() : null;
-  const uploads = await env.DB.prepare('SELECT upload_limit AS "limit", uploads_used AS used FROM studios WHERE id = ?').bind(w.studio_id).first();
+  const { limit, used, plan } = await uploadsOf(env, w.studio_id);
+  const uploads = { limit, used, plan };
   return json({ wedding: w, events, payments, tasks, crew, photos, guests, guestList, clientUser, uploads });
 }
 
@@ -1000,11 +1021,9 @@ async function uploadPhoto(req, env, user, wid) {
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
   need(fullBuf.byteLength <= MAX_FULL_BYTES && thumbBuf.byteLength <= 400_000, 413, 'Photo is too large');
   // Use one of the studio's lifetime uploads (atomic, so parallel uploads can't go over). Given back only if saving fails.
-  const used = await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used + 1 WHERE id = ? AND uploads_used < upload_limit RETURNING uploads_used').bind(w.studio_id).first();
-  if (!used) {
-    const s = await env.DB.prepare('SELECT upload_limit FROM studios WHERE id = ?').bind(w.studio_id).first();
-    throw new HttpError(403, `You have used all ${s.upload_limit.toLocaleString('en-IN')} free photo uploads.`);
-  }
+  const u = await uploadsOf(env, w.studio_id);
+  const used = await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used + 1 WHERE id = ? AND uploads_used < ? RETURNING uploads_used').bind(w.studio_id, u.limit).first();
+  if (!used) throw new HttpError(403, `You have used all ${u.limit.toLocaleString('en-IN')} ${u.plan === 'free' ? 'free photo uploads' : 'photo uploads in your plan'}.`);
   try { return await savePhoto(env, w, wid, form, fullBuf, thumbBuf); }
   catch (e) { await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used - 1 WHERE id = ? AND uploads_used > 0').bind(w.studio_id).run(); throw e; }
 }

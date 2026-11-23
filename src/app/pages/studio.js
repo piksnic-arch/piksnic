@@ -969,7 +969,7 @@ async function guestsTab(el, d) {
 }
 
 // ---------- Storage ----------
-const uploadsLeftText = (u) => { const left = Math.max(0, u.limit - u.used); return left ? `${left.toLocaleString('en-IN')} of ${u.limit.toLocaleString('en-IN')} free uploads left.` : `You have used all ${u.limit.toLocaleString('en-IN')} free uploads.`; };
+const uploadsLeftText = (u) => { const left = Math.max(0, u.limit - u.used), kind = !u.plan || u.plan === 'free' ? 'free uploads' : 'uploads'; return left ? `${left.toLocaleString('en-IN')} of ${u.limit.toLocaleString('en-IN')} ${kind} left.` : `You have used all ${u.limit.toLocaleString('en-IN')} ${kind}.`; };
 const fmtBytes = (b) => (b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(2) + ' GB' : b >= 1024 ** 2 ? (b / 1024 ** 2).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
 async function storageView(view) {
   const s = await api('/storage');
@@ -981,7 +981,7 @@ async function storageView(view) {
     <div class="head-row"><h1 class="display">Storage</h1><button class="btn ghost" data-upload>Upload photos</button></div>
     <div class="st-big"><b>${fmtBytes(s.used_bytes)}</b><span>used of ${fmtBytes(s.quota_bytes)}</span></div>
     <div class="meter ${pct > 90 ? 'full' : ''}" role="meter" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100" aria-label="Storage used"><i style="width:${Math.max(pct, 0.5)}%"></i></div>
-    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText({ limit: s.upload_limit, used: s.uploads_used })}${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
+    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText({ limit: s.upload_limit, used: s.uploads_used, plan: s.plan })}${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
     <div class="stats">
       <div><b>${photos.toLocaleString('en-IN')}</b><span>Photos stored</span></div>
       <div><b>${withPhotos.length}</b><span>Projects with photos</span></div>
