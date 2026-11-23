@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 const SESSION_DAYS = 30;
 const MATCH_THRESHOLD = 0.45; // face distance; lower is stricter (same person ~0.1–0.4, lookalikes ~0.5)
 const MAX_FULL_BYTES = 1_900_000;
+const FREE_STORAGE_GB = 1; // storage for free studios (paid plans raise studios.storage_gb)
 
 // ---------- helpers ----------
 const json = (data, status = 200, headers = {}) =>
@@ -178,7 +179,7 @@ async function signup(req, env) {
   const { hash, salt } = await hashPassword(password);
   let u;
   if (role === 'photographer') {
-    const s = await env.DB.prepare('INSERT INTO studios (name, phone, city, website) VALUES (?, ?, ?, ?) RETURNING id')
+    const s = await env.DB.prepare(`INSERT INTO studios (name, phone, city, website, storage_gb) VALUES (?, ?, ?, ?, ${FREE_STORAGE_GB}) RETURNING id`)
       .bind(studio, phone, str(b.city, 60), str(b.website, 120)).first();
     u = await env.DB.prepare(
       "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, ?, ?, 'photographer', ?, ?, ?) RETURNING id"
@@ -213,7 +214,7 @@ async function demo(req, env, user) {
   const db = env.DB;
   // Same browser, same demo account: anything uploaded there is still there next time.
   if (isDemo(user)) { await repairDemo(req, env, user); return json({ ok: true, role: 'photographer' }); }
-  const s = await db.prepare("INSERT INTO studios (name, phone, upi_id) VALUES ('Demo Studio', '9800000000', 'demostudio@upi') RETURNING id").first();
+  const s = await db.prepare(`INSERT INTO studios (name, phone, upi_id, storage_gb) VALUES ('Demo Studio', '9800000000', 'demostudio@upi', ${FREE_STORAGE_GB}) RETURNING id`).first();
   const { hash, salt } = await hashPassword(randomHex(16));
   const u = await db.prepare(
     "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, 'Vivek', '', 'photographer', ?, ?, ?) RETURNING id"
@@ -963,6 +964,14 @@ async function uploadPhoto(req, env, user, wid) {
   need(full && thumb && typeof full !== 'string', 400, 'Missing photo');
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
   need(fullBuf.byteLength <= MAX_FULL_BYTES && thumbBuf.byteLength <= 400_000, 413, 'Photo is too large');
+  // The studio's storage limit: everything already stored (bucket and database) plus this photo.
+  const q = await env.DB.prepare(
+    `SELECT s.storage_gb,
+       (SELECT COALESCE(SUM(p.full_bytes + p.thumb_bytes),0) FROM photos p JOIN weddings x ON x.id = p.wedding_id WHERE x.studio_id = s.id AND p.blob_key != '')
+       + (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id JOIN weddings x ON x.id = p.wedding_id WHERE x.studio_id = s.id) AS used
+     FROM studios s WHERE s.id = ?`
+  ).bind(w.studio_id).first();
+  need(q.used + fullBuf.byteLength + thumbBuf.byteLength <= q.storage_gb * 1024 ** 3, 413, `Your storage is full (${q.storage_gb} GB). Delete some photos to upload more.`);
   let eventId = int(form.get('event_id')) || null;
   if (eventId) {
     const ok = await env.DB.prepare('SELECT 1 FROM events WHERE id = ? AND wedding_id = ?').bind(eventId, wid).first();
