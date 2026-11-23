@@ -161,6 +161,7 @@ async function repairDemo(req, env, user) {
   const has = await db.prepare("SELECT 1 FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.filename IN ('marathon-1.jpg', 'wedding-couple.jpg', 'wedding-kiss.jpg', 'summit-1.jpg') LIMIT 1").bind(user.studio_id).first();
   if (has) {
     await swapWeddingPhotos(req, env, user.studio_id);
+    await backfillDemoFaces(req, env, user.studio_id);
     // The summit demo project was taken out of the demo: remove it from existing demo accounts too.
     const { results: old } = await db.prepare("SELECT id FROM weddings WHERE studio_id = ? AND couple = 'TechNext Summit'").bind(user.studio_id).all();
     for (const w of old) await deleteWedding(env, user, w.id);
@@ -194,15 +195,37 @@ async function swapWeddingPhotos(req, env, studioId) {
   }
 }
 
+// Face codes of the demo photos (public/demo/faces.json, made with the same face model as uploads).
+async function demoFaces(req, env) {
+  const r = await env.ASSETS.fetch(new URL('/demo/faces.json', req.url));
+  return r.ok ? r.json() : {};
+}
+const faceStmts = (db, photoId, weddingId, codes) => (codes || []).map((c) => db.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(photoId, weddingId, b64ToDescriptor(c).buffer));
+
+// Demo photos stored before face codes existed get them, so selfie search works in every demo account.
+async function backfillDemoFaces(req, env, studioId) {
+  const db = env.DB;
+  const { results } = await db.prepare("SELECT p.id, p.wedding_id, p.filename FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE w.studio_id = ? AND p.face_count = 0 AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_id = p.id) AND (p.filename LIKE 'marathon-%' OR p.filename LIKE 'wedding-%')").bind(studioId).all();
+  if (!results.length) return;
+  const faces = await demoFaces(req, env);
+  for (const p of results) {
+    const codes = faces[p.filename.replace(/\.jpg$/, '')];
+    if (codes?.length) await db.batch([...faceStmts(db, p.id, p.wedding_id, codes), db.prepare('UPDATE photos SET face_count = ? WHERE id = ?').bind(codes.length, p.id)]);
+  }
+}
+
 async function addDemoPhotos(req, env, weddingId, kind) {
   const db = env.DB;
+  const faces = await demoFaces(req, env);
   let cover = null;
   for (const [name, wd, ht] of DEMO_PHOTOS[kind] || []) {
     const get = async (path) => { const r = await env.ASSETS.fetch(new URL(path, req.url)); return r.ok ? r.arrayBuffer() : null; };
     const full = await get(`/demo/${name}.jpg`), thumb = await get(`/demo/t/${name}.jpg`);
     if (!full || !thumb) continue;
-    const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, 0) RETURNING id').bind(weddingId, `${name}.jpg`, wd, ht).first();
+    const codes = faces[name] || [];
+    const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(weddingId, `${name}.jpg`, wd, ht, codes.length).first();
     await db.batch([
+      ...faceStmts(db, p.id, weddingId, codes),
       db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', full),
       db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumb),
     ]);
@@ -1116,13 +1139,16 @@ async function guestSearch(req, env, user, code) {
   need(a.search, 403, 'Photo search is not part of your access.');
   need(w.guest_search, 403, 'The studio has turned off photo search for now. Please check back later.');
   const b = await body(req);
+  need(b.consent === true, 400, 'Please agree to the use of your selfie first.');
   const desc = b64ToDescriptor(b.descriptor);
+  need(new Float32Array(desc.buffer).every(Number.isFinite), 400, 'That selfie could not be read. Please try again.');
   let guest = await guestFor(env, user, w);
   if (!guest) {
     const v = visitorFor(user, w.id);
     guest = await env.DB.prepare('INSERT INTO guests (wedding_id, user_id, visitor_id, token_hash, name, phone) VALUES (?, ?, ?, ?, ?, ?) RETURNING *')
       .bind(w.id, v ? null : user.id, v ? v.id : null, await sha256(randomHex(24)), str(b.name, 60) || user.name, str(b.phone, 20) || user.phone || '').first();
   }
+  await env.DB.prepare("UPDATE guests SET consent_at = datetime('now') WHERE id = ?").bind(guest.id).run();
   const count = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(guest.id).first()).n;
   need(count < 8, 400, 'You can add up to 8 people');
   await env.DB.prepare('INSERT INTO guest_faces (guest_id, label, descriptor) VALUES (?, ?, ?)').bind(guest.id, str(b.label, 30) || 'me', desc.buffer).run();
@@ -1137,6 +1163,17 @@ async function guestMe(env, user, code) {
   const people = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(g.id).first()).n;
   need(people > 0, 404, 'No selfie yet');
   return json({ photos, people, name: g.name });
+}
+// The guest deletes their selfie data: face codes, matches and their guest entry for this project.
+async function guestForget(env, user, code) {
+  const { w } = await guestAccess(env, user, code);
+  const g = await guestFor(env, user, w);
+  if (g) await env.DB.batch([
+    env.DB.prepare('DELETE FROM guest_matches WHERE guest_id = ?').bind(g.id),
+    env.DB.prepare('DELETE FROM guest_faces WHERE guest_id = ?').bind(g.id),
+    env.DB.prepare('DELETE FROM guests WHERE id = ?').bind(g.id),
+  ]);
+  return json({ ok: true });
 }
 async function guestDownloaded(req, env, user, code) {
   const { w } = await guestAccess(env, user, code);
@@ -1239,6 +1276,7 @@ async function api(req, env, url) {
     if (sub === '/cover' && m === 'GET') return guestCover(env, viewer, code);
     if (sub === '/search' && m === 'POST') return guestSearch(req, env, viewer, code);
     if (sub === '/me' && m === 'GET') return guestMe(env, viewer, code);
+    if (sub === '/me' && m === 'DELETE') return guestForget(env, viewer, code);
     if (sub === '/downloaded' && m === 'POST') return guestDownloaded(req, env, viewer, code);
   }
   return fail(404, 'Not found');

@@ -34,9 +34,10 @@ export async function guestPage(app, code) {
         <form class="g-form">
           <label class="field"><span>Your name (optional)</span><input name="name" autocomplete="name" /></label>
           <label class="field"><span>Mobile (optional, so the couple can send you more)</span><input name="phone" type="tel" autocomplete="tel" /></label>
+          <label class="wm-inv"><input type="checkbox" name="consent" required /> I agree that a face code from my selfie is used to find my photos in this gallery.</label>
           <button class="btn dark lg full" type="submit">Take a selfie</button>
         </form>
-        <p class="tiny muted">Your selfie stays on your phone. Only a face code is used to match photos, and only for this wedding.</p>
+        <p class="tiny muted">Your selfie stays on your phone. Only a face code is used to match photos, and only for this wedding. You can delete it any time.</p>
       </section></main>`;
     app.querySelector('form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -71,7 +72,7 @@ export async function guestPage(app, code) {
         const descriptor = await selfieDescriptor(source);
         if (!descriptor) { msg.textContent = "We couldn't see a face clearly. Try again facing the light."; snap.disabled = false; return; }
         stopCamera();
-        const r = await api(`/g/${code}/search`, { method: 'POST', body: { descriptor, label, name: info?.name, phone: info?.phone } });
+        const r = await api(`/g/${code}/search`, { method: 'POST', body: { descriptor, label, name: info?.name, phone: info?.phone, consent: true } });
         searched = true;
         results(r);
       } catch (ex) { msg.textContent = ex.message; snap.disabled = false; }
@@ -93,7 +94,7 @@ export async function guestPage(app, code) {
           <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'The studio may still be uploading. Come back to this page later: we keep looking.'}</p></div>
           <div class="btns">${r.photos.length && w.guest_download ? '<button class="btn dark" data-all>Download all</button>' : ''}<button class="btn ghost" data-add>+ Add family member</button><a class="btn wa" target="_blank" rel="noopener" href="${share}">Share with family</a></div></div>
         <div id="grid">${gridHtml(r.photos, src, (p) => `${wmTag(wm)}${w.guest_download ? `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>` : ''}${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
-        <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>See the full wedding gallery</a> · ` : ''}<button class="link" data-reset>Take a new selfie</button></p>
+        <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>See the full wedding gallery</a> · ` : ''}<button class="link" data-reset>Take a new selfie</button> · <button class="link" data-forget>Delete my selfie</button></p>
       </section></main>`;
     app.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => {
       lightbox(r.photos, +img.dataset.open, src, (p) => (w.guest_download ? `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>` : ''), wm);
@@ -114,6 +115,11 @@ export async function guestPage(app, code) {
     });
     app.querySelector('[data-add]').addEventListener('click', () => selfie(null, 'family'));
     app.querySelector('[data-reset]').addEventListener('click', () => intro());
+    app.querySelector('[data-forget]').addEventListener('click', async () => {
+      if (!confirm('Delete your selfie and the photos found for you? You can take a new one later.')) return;
+      try { await api(`/g/${code}/me`, { method: 'DELETE' }); searched = false; toast('Your selfie has been deleted.'); intro(); }
+      catch (ex) { toast(ex.message, 'bad'); }
+    });
   };
 
   const load = async () => {
