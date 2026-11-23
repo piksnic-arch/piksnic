@@ -1,5 +1,5 @@
 // Public pages: the landing page with "Get started", and "Find your wedding photos" for guests.
-import { api, toast, logoHtml } from '../ui.js';
+import { api, toast, logoHtml, modal } from '../ui.js';
 import { go, loadSession } from '../main.js';
 import { FREE, PAID, ENTERPRISE } from '../plans.js';
 
@@ -36,12 +36,20 @@ export function landing(app, session, shared = false) {
   const ic = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
   const chip = (k, label, x, y, side) => `<span class="lx-chip ${side}" style="--x:${x}px;--y:${y}px">${ic(k)}${label}</span>`;
   const cell = (k, h, t) => `<div class="lx-cell"><i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i>${ic(k)}<h3>${h}</h3><p>${t}</p></div>`;
-  const plan = (h, price, per, t, on, bill = '') => `<div class="lx-cell lx-plan ${on ? 'on' : ''}" ${bill}><i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i><h3>${h}${on ? '<span class="lx-pop">Most popular</span>' : ''}</h3><p class="lx-price">${price}<small>${per}</small></p><p>${t}</p></div>`;
   const inr = (n) => n.toLocaleString('en-IN');
-  // Each paid card carries both prices; the Monthly / Yearly toggle swaps them.
-  const billOf = (p, b) => ({ price: `₹${inr(p[b].price)}`, per: b === 'monthly' ? '/month' : '/year', text: `${inr(p[b].photos)} photos.` });
+  const corners = '<i class="d tl"></i><i class="d tr"></i><i class="d bl"></i><i class="d br"></i>';
+  const tick = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+  const feat = ([t, soon]) => `<li${soon ? ' class="soon"' : ''}>${tick}<span>${t}${soon ? ' <em>Coming soon</em>' : ''}</span></li>`;
+  // Each paid card carries both billing periods; the Monthly / Yearly toggle swaps them.
+  const billOf = (p, b) => ({ price: `₹${inr(p[b].price)}`, per: b === 'monthly' ? '/month' : '/year', billed: b === 'monthly' ? 'Billed monthly' : 'Billed annually',
+    stored: inr(p[b].stored), uploads: inr(p[b].uploads), period: b === 'monthly' ? 'month' : 'year' });
   const paid = (p) => { const m = billOf(p, 'monthly'), y = billOf(p, 'yearly');
-    return plan(p.name, m.price, m.per, m.text, p.popular, `data-plan="${p.id}" data-m='${JSON.stringify(m)}' data-y='${JSON.stringify(y)}'`); };
+    return `<div class="lx-cell lx-plan lx-card ${p.popular ? 'on' : ''}" data-plan="${p.id}" data-m='${JSON.stringify(m)}' data-y='${JSON.stringify(y)}'>${corners}
+      <h3>${p.name}${p.popular ? '<span class="lx-pop">Most popular</span>' : ''}</h3><p class="lx-desc">${p.desc}</p>
+      <p class="lx-price"><span data-v="price">${m.price}</span><small><span data-v="per">${m.per}</span> + GST</small></p><p class="lx-billed" data-v="billed">${m.billed}</p>
+      <p class="lx-lim"><b>Store up to <span data-v="stored">${m.stored}</span> photos</b><span>Upload and reuse up to <span data-v="uploads">${m.uploads}</span> photos a <span data-v="period">${m.period}</span></span></p>
+      <ul class="lx-feat">${p.features.map(feat).join('')}</ul>
+      <a class="lx-btn ${p.popular ? 'dark' : 'glass'}" href="/signup?as=photographer" data-link>${p.cta}</a></div>`; };
   app.innerHTML = `
   <div class="lx-bg" aria-hidden="true"></div>
   <section class="lx-hero">
@@ -92,15 +100,20 @@ export function landing(app, session, shared = false) {
 
     <div class="lx-pricing" id="pricing">
       <p class="lx-eye"><i></i>Pricing</p>
-      <h2>Simple pricing in rupees.</h2>
+      <h2>Everything your photography business needs. One simple plan.</h2>
+      <p class="lx-sub">Store your photos, find faces with AI, deliver beautiful galleries, and manage your photography business effortlessly.</p>
       <div class="lx-bill" role="group" aria-label="Billing period"><button type="button" class="on" data-bill="m" aria-pressed="true">Monthly</button><button type="button" data-bill="y" aria-pressed="false">Yearly</button></div>
-      <div class="lx-grid five">
-        ${plan(FREE.name, '₹0', '', `${inr(FREE.photos)} photos. Free forever.`, false, 'data-plan="free"')}
-        ${PAID.map(paid).join('')}
-        ${plan(ENTERPRISE.name, 'Custom', '', 'Custom photos and pricing.', false, 'data-plan="enterprise"')}
+      <div class="lx-grid three lx-cards">${PAID.map(paid).join('')}</div>
+      <div class="lx-rows">
+        <div class="lx-row" data-plan="enterprise">${corners}<div><h3>${ENTERPRISE.name}</h3><p class="lx-row-price">Custom pricing</p></div>
+          <ul class="lx-feat two">${ENTERPRISE.features.map((t) => feat([t])).join('')}</ul>
+          <button type="button" class="lx-btn light" data-sales>Contact Sales</button></div>
+        <div class="lx-row" data-plan="free">${corners}<div><h3>${FREE.name}</h3><p class="lx-row-price">₹0 <small>forever</small></p></div>
+          <div><p class="lx-lim"><b>Store up to ${inr(FREE.stored)} photos</b><span>${inr(FREE.uploads)} lifetime photo uploads. Deleting photos doesn’t give uploads back.</span></p>
+          <ul class="lx-feat inline">${FREE.features.map((t) => feat([t])).join('')}</ul></div>
+          <a class="lx-btn glass" href="/signup?as=photographer" data-link>Start Free</a></div>
       </div>
-      <p class="lx-gst">Prices exclude GST.</p>
-      <a class="lx-btn light" href="/signup" data-link>Get started free</a>
+      <p class="lx-gst">All prices exclude GST.</p>
     </div>
 
     <div class="lx-trust">
@@ -123,9 +136,18 @@ export function landing(app, session, shared = false) {
     app.querySelectorAll('[data-bill]').forEach((x) => { x.classList.toggle('on', x === btn); x.setAttribute('aria-pressed', String(x === btn)); });
     app.querySelectorAll('.lx-plan[data-m]').forEach((c) => {
       const v = JSON.parse(c.dataset[btn.dataset.bill]);
-      c.querySelector('.lx-price').innerHTML = `${v.price}<small>${v.per}</small>`;
-      c.querySelector('.lx-price + p').textContent = v.text;
+      c.querySelectorAll('[data-v]').forEach((el) => { el.textContent = v[el.dataset.v]; });
     });
+  }));
+  // Enterprise: the message goes to the site's Inbox.
+  app.querySelector('[data-sales]')?.addEventListener('click', () => modal({
+    title: 'Contact Sales', submitLabel: 'Send',
+    html: `<p class="small muted">Tell us about your studio and we’ll get back to you.</p>
+      <label class="field"><span>Your name</span><input name="name" required maxlength="80" /></label>
+      <label class="field"><span>Email or phone</span><input name="contact" required maxlength="120" /></label>
+      <label class="field"><span>Studio or company</span><input name="company" maxlength="120" /></label>
+      <label class="field"><span>What do you need?</span><textarea name="message" rows="3" maxlength="2000"></textarea></label>`,
+    onSubmit: async (d) => { await api('/sales', { method: 'POST', body: d }); toast('Thanks! We’ll be in touch soon.'); },
   }));
   app.querySelector('[data-demo]')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Setting up…';

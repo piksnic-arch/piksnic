@@ -958,6 +958,34 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 .lx-bill{display:inline-flex;gap:2px;margin:26px 0 -24px;padding:3px;border:1px solid rgba(255,255,255,.3);border-radius:8px;background:rgba(255,255,255,.08);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .lx-bill button{height:30px;padding:0 14px;border:0;border-radius:6px;background:none;color:rgba(255,255,255,.75);font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;transition:background .2s,color .2s}
 .lx-bill button.on{background:#fff;color:#141414}
+/* Plan cards: name, description, price, limits, features, button at the bottom */
+.lx-grid.lx-cards{max-width:1080px;margin:50px auto 0}
+.lx-card{min-height:0;padding:26px 24px 24px}
+.lx-card .lx-price{margin:22px 0 2px!important}
+.lx-desc{margin-top:8px!important;font-size:13.5px!important}
+.lx-billed{font-family:'IBM Plex Mono',monospace;font-size:10.5px!important;letter-spacing:.08em;text-transform:uppercase}
+.lx-lim{display:flex;flex-direction:column;gap:3px;margin:18px 0 0!important;padding:14px 0;border-top:1px solid rgba(255,255,255,.14);border-bottom:1px solid rgba(255,255,255,.14)}
+.lx-lim b{font-size:14.5px;font-weight:600;color:#fff}
+.lx-plan.on .lx-lim{border-color:rgba(0,0,0,.1)}.lx-plan.on .lx-lim b{color:#141414}
+.lx-feat{list-style:none;margin:16px 0 22px;padding:0;display:grid;gap:8px;font-size:13px;line-height:1.45;color:rgba(255,255,255,.78)}
+.lx-feat li{display:flex;gap:9px;align-items:flex-start}
+.lx-cell .lx-feat svg{flex:none;width:14px;height:14px;margin-top:2px;stroke-width:2;color:rgba(255,255,255,.9)}
+.lx-plan.on .lx-feat{color:#3d3c37}.lx-plan.on .lx-feat svg{color:#141414}
+.lx-card .lx-btn{margin-top:auto;justify-content:center}
+.lx-btn.dark{background:#141414;color:#fff}.lx-btn.dark:hover{background:#2a2a28}
+.lx-rows{max-width:1080px;margin:18px auto 0;display:grid;gap:12px;text-align:left}
+.lx-row{position:relative;display:grid;grid-template-columns:190px 1fr auto;gap:28px;align-items:center;padding:22px 24px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.lx-row .d{position:absolute;width:5px;height:5px;background:rgba(255,255,255,.9);border-radius:1px}
+.lx-row .tl{left:-3px;top:-3px}.lx-row .tr{right:-3px;top:-3px}.lx-row .bl{left:-3px;bottom:-3px}.lx-row .br{right:-3px;bottom:-3px}
+.lx-row h3{margin:0;font-size:12px;font-family:'IBM Plex Mono',monospace;letter-spacing:.1em;text-transform:uppercase;font-weight:500;color:rgba(255,255,255,.7)}
+.lx-row-price{margin:8px 0 0;font-family:'Inter Tight',system-ui,sans-serif;font-size:22px;letter-spacing:-.02em;color:#fff}
+.lx-row-price small{font-size:12px;color:rgba(255,255,255,.6)}
+.lx-row .lx-feat{margin:0}.lx-row .lx-feat.two{grid-template-columns:1fr 1fr;column-gap:22px}
+.lx-row .lx-feat svg{flex:none;width:14px;height:14px;margin-top:2px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lx-row .lx-lim{margin:0 0 12px!important;padding:0;border:0;font-size:13px;color:rgba(255,255,255,.7)}
+.lx-feat.inline{display:flex;flex-wrap:wrap;gap:6px 18px}
+.lx-row .lx-btn{justify-content:center;white-space:nowrap}
+@media (max-width:860px){.lx-row{grid-template-columns:1fr;gap:16px}.lx-row .lx-feat.two{grid-template-columns:1fr}}
 .lx-gst{margin:14px 0 26px;font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.6)}
 .lx-foot{display:flex;flex-wrap:wrap;justify-content:center;gap:22px;max-width:1180px;margin:90px auto 0;padding-top:22px;border-top:1px solid rgba(255,255,255,.14);font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.55)}
 .lx-foot a{color:rgba(255,255,255,.75);text-decoration:none}
@@ -1133,3 +1161,4 @@ body.gal-c-none .gal-hero{padding:min(16vh,140px) 24px 70px}
 .wm-box>img:first-child{width:100%;height:100%;object-fit:cover;display:block}
 .wm-hint{position:absolute;inset:auto 0 10px;text-align:center;font-size:11px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6)}
 @media (max-width:640px){.wm-grid{grid-template-columns:1fr}}
+.lx-plan.lx-card h3{margin-top:0}

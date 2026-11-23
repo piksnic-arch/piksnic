@@ -19,3 +19,5 @@ Photography SaaS for any shoot (weddings first, also portraits, events, families
 - Build: `npm run build` (output in `dist/`, including `_worker.js`)
 
 Sample photos in `public/photos` are from Wikimedia Commons (CC BY-SA / CC BY / CC0).
+
+- **Plans (migration 0016):** two limits per account: photos stored at once (deleting frees room) and uploads per billing period (`period_uploads`, reset on renewal; deleting never refunds). Free: 1,000 stored + 1,000 lifetime uploads (`uploads_used`, never reset). `PLANS`/`entitlement`/`applyPlan` in `worker/index.js` must match `src/app/plans.js`. `applyPlan(kind: start|change|renew|cancel)` is what a future payment step calls; plan changes carry over uploads used, cancel runs to `period_end`, after which Free rules apply and nothing is deleted. Every change is logged in `plan_events`. `/api/dev/plan` exists only when `DEV_PLAN_TOOLS=1` (local tests). No payments yet. Enterprise "Contact Sales" messages go to `sales_requests`. Pricing cards list only features that exist.

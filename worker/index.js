@@ -6,25 +6,66 @@ const SESSION_DAYS = 30;
 const MATCH_THRESHOLD = 0.45; // face distance; lower is stricter (same person ~0.1–0.4, lookalikes ~0.5)
 const MAX_FULL_BYTES = 1_900_000;
 const FREE_STORAGE_GB = 2; // storage meter for free studios (paid plans raise studios.storage_gb)
-// Plans (shown on the pricing section from src/app/plans.js; keep the photo numbers the same). Prices in rupees, excluding GST.
-// photos = photo uploads allowed (studios.uploads_used only goes up; deleting never gives uploads back).
-// A studio's plan and billing are studios.plan / studios.billing; Enterprise uses its own studios.upload_limit.
+// ---------- plans ----------
+// Shown on the pricing section from src/app/plans.js (keep the numbers the same). Prices in rupees, excluding GST.
+// stored = photos kept at once (deleting frees room). uploads = photos uploaded per billing period, replacements
+// included (deleting never gives uploads back; resets when a paid period renews). Free: both for life, never reset.
+// Limits are for the whole account. Enterprise uses its own studios.stored_limit / upload_limit.
 const PLANS = {
-  free: { photos: 1100 },
-  starter: { monthly: { price: 499, photos: 15000 }, yearly: { price: 3299, photos: 20000 } },
-  pro: { monthly: { price: 799, photos: 30000 }, yearly: { price: 4699, photos: 50000 } },
-  studio: { monthly: { price: 1599, photos: 60000 }, yearly: { price: 6999, photos: 100000 } },
+  free: { stored: 1000, uploads: 1000 },
+  starter: { monthly: { price: 499, stored: 15000, uploads: 30000 }, yearly: { price: 3299, stored: 20000, uploads: 40000 } },
+  pro: { monthly: { price: 799, stored: 30000, uploads: 60000 }, yearly: { price: 4699, stored: 50000, uploads: 100000 } },
+  studio: { monthly: { price: 1599, stored: 60000, uploads: 120000 }, yearly: { price: 6999, stored: 100000, uploads: 200000 } },
   enterprise: { custom: true },
 };
-const uploadLimit = (s) => {
-  const p = PLANS[s.plan] || PLANS.free;
-  if (p.custom) return s.upload_limit;
-  return p.photos ?? p[s.billing === 'yearly' ? 'yearly' : 'monthly'].photos;
-};
+const today = () => new Date().toISOString().slice(0, 10);
+const nextDay = (d) => new Date(new Date(d + 'T00:00:00Z').getTime() + 864e5).toISOString().slice(0, 10);
+// A paid plan counts until the end of its period (also after cancelling); afterwards Free rules apply. Photos stay.
+const paidActive = (s) => s.plan !== 'free' && s.plan in PLANS && !!s.period_end && s.period_end >= today();
+function entitlement(s) {
+  if (!paidActive(s)) return { plan: 'free', billing: '', stored: PLANS.free.stored, uploads: PLANS.free.uploads, uploadsUsed: s.uploads_used, lifetime: true, lapsed: s.plan !== 'free' };
+  const p = PLANS[s.plan], b = s.billing === 'yearly' ? 'yearly' : 'monthly';
+  const lim = p.custom ? { stored: s.stored_limit, uploads: s.upload_limit } : p[b];
+  return { plan: s.plan, billing: b, stored: lim.stored, uploads: lim.uploads, uploadsUsed: s.period_uploads, lifetime: false, status: s.plan_status, period_end: s.period_end };
+}
+// Photos the account keeps (the demo's sample photos don't count).
+const STORED_SQL = "(SELECT COUNT(*) FROM photos p JOIN weddings x ON x.id = p.wedding_id WHERE x.studio_id = ? AND p.blob_key NOT LIKE 'demo:%')";
 const uploadsOf = async (env, studioId) => {
-  const s = await env.DB.prepare('SELECT plan, billing, upload_limit, uploads_used, storage_gb FROM studios WHERE id = ?').bind(studioId).first();
-  return { limit: uploadLimit(s), used: s.uploads_used, plan: s.plan in PLANS ? s.plan : 'free', storage_gb: s.storage_gb };
+  const s = await env.DB.prepare(`SELECT s.*, ${STORED_SQL} AS stored_now FROM studios s WHERE s.id = ?`).bind(studioId, studioId).first();
+  const e = entitlement(s);
+  return { ...e, storedNow: s.stored_now, storedLeft: Math.max(0, e.stored - s.stored_now), uploadsLeft: Math.max(0, e.uploads - e.uploadsUsed), storage_gb: s.storage_gb };
 };
+// What the dashboard shows (also used by the upload box).
+const usageJson = (u) => ({ plan: u.plan, billing: u.billing, lifetime: u.lifetime, lapsed: !!u.lapsed, status: u.status || '', period_end: u.period_end || '',
+  stored: u.storedNow, stored_limit: u.stored, uploads_used: u.uploadsUsed, upload_limit: u.uploads });
+
+// Plan changes. Called by the payment step once a payment is confirmed (and by support). Rules:
+// - start / change (new plan or billing cycle): the new limits apply at once and a new period starts today. Uploads used
+//   in the current paid period are carried over, so changing plan never creates extra upload credits.
+// - renew (same plan, next period paid): uploads used reset to 0; stored photos keep counting.
+// - cancel: the plan runs to the end of its paid period, then Free rules apply. Nothing is deleted, ever.
+const addPeriod = (from, billing) => { const d = new Date(from + 'T00:00:00Z'); if (billing === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1); else d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+async function applyPlan(env, studioId, kind, { plan, billing = 'monthly', amount = 0, ref = '', storedLimit, uploadLimit } = {}) {
+  const s = await env.DB.prepare('SELECT * FROM studios WHERE id = ?').bind(studioId).first();
+  need(s, 404, 'Studio not found');
+  const db = env.DB, ev = (p, b) => db.prepare('INSERT INTO plan_events (studio_id, kind, plan, billing, amount, ref) VALUES (?, ?, ?, ?, ?, ?)').bind(studioId, kind, p, b, amount, ref);
+  if (kind === 'cancel') return db.batch([db.prepare("UPDATE studios SET plan_status = 'cancelled' WHERE id = ?").bind(studioId), ev(s.plan, s.billing)]);
+  if (kind === 'renew') {
+    need(s.plan !== 'free', 400, 'Nothing to renew');
+    // The next period follows on from the current one (or starts today if it had already ended).
+    const from = s.period_end && s.period_end >= today() ? nextDay(s.period_end) : today();
+    return db.batch([db.prepare("UPDATE studios SET plan_status = 'active', period_start = ?, period_end = ?, period_uploads = 0 WHERE id = ?").bind(from, addPeriod(from, s.billing), studioId), ev(s.plan, s.billing)]);
+  }
+  need(plan in PLANS && plan !== 'free', 400, 'Unknown plan');
+  billing = billing === 'yearly' ? 'yearly' : 'monthly';
+  const carry = paidActive(s) ? s.period_uploads : 0;
+  const custom = plan === 'enterprise' ? [int(storedLimit) || s.stored_limit, int(uploadLimit) || s.upload_limit] : [s.stored_limit, s.upload_limit];
+  return db.batch([
+    db.prepare("UPDATE studios SET plan = ?, billing = ?, plan_status = 'active', period_start = ?, period_end = ?, period_uploads = ?, stored_limit = ?, upload_limit = ? WHERE id = ?")
+      .bind(plan, billing, today(), addPeriod(today(), billing), carry, custom[0], custom[1], studioId),
+    ev(plan, billing),
+  ]);
+}
 
 // ---------- helpers ----------
 const json = (data, status = 200, headers = {}) =>
@@ -232,7 +273,7 @@ async function signup(req, env) {
   const { hash, salt } = await hashPassword(password);
   let u;
   if (role === 'photographer') {
-    const s = await env.DB.prepare(`INSERT INTO studios (name, phone, city, website, storage_gb, upload_limit) VALUES (?, ?, ?, ?, ${FREE_STORAGE_GB}, ${PLANS.free.photos}) RETURNING id`)
+    const s = await env.DB.prepare(`INSERT INTO studios (name, phone, city, website, storage_gb) VALUES (?, ?, ?, ?, ${FREE_STORAGE_GB}) RETURNING id`)
       .bind(studio, phone, str(b.city, 60), str(b.website, 120)).first();
     u = await env.DB.prepare(
       "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, ?, ?, 'photographer', ?, ?, ?) RETURNING id"
@@ -268,7 +309,7 @@ async function demo(req, env, user) {
   const db = env.DB;
   // Same browser, same demo account: anything uploaded there is still there next time.
   if (isDemo(user)) { await repairDemo(req, env, user); return json({ ok: true, role: 'photographer' }); }
-  const s = await db.prepare(`INSERT INTO studios (name, phone, upi_id, storage_gb, upload_limit) VALUES ('Demo Studio', '9800000000', 'demostudio@upi', ${FREE_STORAGE_GB}, ${PLANS.free.photos}) RETURNING id`).first();
+  const s = await db.prepare(`INSERT INTO studios (name, phone, upi_id, storage_gb) VALUES ('Demo Studio', '9800000000', 'demostudio@upi', ${FREE_STORAGE_GB}) RETURNING id`).first();
   const { hash, salt } = await hashPassword(randomHex(16));
   const u = await db.prepare(
     "INSERT INTO users (email, name, phone, role, studio_id, password_hash, salt) VALUES (?, 'Vivek', '', 'photographer', ?, ?, ?) RETURNING id"
@@ -783,9 +824,9 @@ async function storage(env, user) {
      FROM weddings w WHERE w.studio_id = ? ORDER BY bytes DESC`
   ).bind(user.studio_id).all();
   const u = await uploadsOf(env, user.studio_id);
-  // Paid plans: room for the plan's photos at up to 2 MB each.
-  const gb = u.plan === 'free' ? u.storage_gb : Math.max(u.storage_gb, Math.ceil(u.limit / 500));
-  return json({ weddings: results, quota_bytes: gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0), upload_limit: u.limit, uploads_used: u.used, plan: u.plan });
+  // Room for the plan's stored photos at up to 2 MB each (compressed photos are usually well under 1 MB).
+  const gb = Math.max(u.storage_gb, Math.ceil(u.stored / 500));
+  return json({ weddings: results, quota_bytes: gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0), ...usageJson(u) });
 }
 
 const WEDDING_FIELDS = ['couple', 'city', 'venue', 'start_date', 'end_date', 'client_name', 'client_phone', 'client_email', 'status'];
@@ -830,8 +871,7 @@ async function weddingDetail(env, user, id) {
      FROM guests g WHERE g.wedding_id = ? ORDER BY g.id DESC LIMIT 100`
   ).bind(id).all();
   const clientUser = w.client_user_id ? await env.DB.prepare('SELECT name, email FROM users WHERE id = ?').bind(w.client_user_id).first() : null;
-  const { limit, used, plan } = await uploadsOf(env, w.studio_id);
-  const uploads = { limit, used, plan };
+  const uploads = usageJson(await uploadsOf(env, w.studio_id));
   return json({ wedding: w, events, payments, tasks, crew, photos, guests, guestList, clientUser, uploads });
 }
 
@@ -1020,12 +1060,21 @@ async function uploadPhoto(req, env, user, wid) {
   need(full && thumb && typeof full !== 'string', 400, 'Missing photo');
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
   need(fullBuf.byteLength <= MAX_FULL_BYTES && thumbBuf.byteLength <= 400_000, 413, 'Photo is too large');
-  // Use one of the studio's lifetime uploads (atomic, so parallel uploads can't go over). Given back only if saving fails.
+  // Use one upload and check room to store it, in one atomic step (parallel uploads can't go over either limit).
+  // Given back only if saving fails.
   const u = await uploadsOf(env, w.studio_id);
-  const used = await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used + 1 WHERE id = ? AND uploads_used < ? RETURNING uploads_used').bind(w.studio_id, u.limit).first();
-  if (!used) throw new HttpError(403, `You have used all ${u.limit.toLocaleString('en-IN')} ${u.plan === 'free' ? 'free photo uploads' : 'photo uploads in your plan'}.`);
+  const n = (x) => x.toLocaleString('en-IN');
+  need(u.storedLeft > 0, 403, u.plan === 'free'
+    ? `Your free plan stores up to ${n(u.stored)} photos. Upgrade to upload more.`
+    : `Your plan stores up to ${n(u.stored)} photos at once. Delete some photos or upgrade to upload more.`);
+  const counter = u.lifetime ? 'uploads_used' : 'period_uploads';
+  const used = await env.DB.prepare(`UPDATE studios SET uploads_used = uploads_used + 1, period_uploads = period_uploads + ${u.lifetime ? 0 : 1}
+    WHERE id = ? AND ${counter} < ? AND ${STORED_SQL} < ? RETURNING id`).bind(w.studio_id, u.uploads, w.studio_id, u.stored).first();
+  if (!used) throw new HttpError(403, u.lifetime
+    ? `You have used all ${n(u.uploads)} free photo uploads. Upgrade to upload more.`
+    : `You have used all ${n(u.uploads)} photo uploads for this billing period. They renew on ${nextDay(u.period_end)}; upgrade to upload more now.`);
   try { return await savePhoto(env, w, wid, form, fullBuf, thumbBuf); }
-  catch (e) { await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used - 1 WHERE id = ? AND uploads_used > 0').bind(w.studio_id).run(); throw e; }
+  catch (e) { await env.DB.prepare(`UPDATE studios SET uploads_used = MAX(0, uploads_used - 1), period_uploads = MAX(0, period_uploads - ${u.lifetime ? 0 : 1}) WHERE id = ?`).bind(w.studio_id).run(); throw e; }
 }
 async function savePhoto(env, w, wid, form, fullBuf, thumbBuf) {
   let eventId = int(form.get('event_id')) || null;
@@ -1347,6 +1396,8 @@ async function api(req, env, url, ctx) {
   const id = (re) => ((r = p.match(re)) ? parseInt(r[1], 10) : null);
 
   if (p === '/signup' && m === 'POST') return signup(req, env);
+  if (p === '/sales' && m === 'POST') { const b = await body(req); need(str(b.name) && str(b.contact), 400, 'Please add your name and email or phone.');
+    await env.DB.prepare('INSERT INTO sales_requests (name, contact, company, message) VALUES (?, ?, ?, ?)').bind(str(b.name, 80), str(b.contact, 120), str(b.company, 120), str(b.message, 2000)).run(); return json({ ok: true }); }
   if (p === '/login' && m === 'POST') return login(req, env);
   if (p === '/logout' && m === 'POST') return logout(req, env);
   if (p === '/demo' && m === 'POST') return demo(req, env, user);
@@ -1370,6 +1421,8 @@ async function api(req, env, url, ctx) {
   }
   if (p === '/photos' && m === 'GET') return allPhotos(env, user);
   if (p === '/storage' && m === 'GET') return storage(env, user);
+  // Local tests only (never set on the live site): change the logged-in photographer's plan as a payment would.
+  if (p === '/dev/plan' && m === 'POST' && env.DEV_PLAN_TOOLS === '1') { requirePhotographer(user); const b = await body(req); await applyPlan(env, user.studio_id, b.kind, b); return json(usageJson(await uploadsOf(env, user.studio_id))); }
   if (p === '/weddings' && m === 'POST') return createWedding(req, env, user);
   if (id(/^\/weddings\/(\d+)$/) !== null) {
     const wid = id(/^\/weddings\/(\d+)$/);

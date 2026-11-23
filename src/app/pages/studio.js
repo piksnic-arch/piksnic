@@ -969,7 +969,16 @@ async function guestsTab(el, d) {
 }
 
 // ---------- Storage ----------
-const uploadsLeftText = (u) => { const left = Math.max(0, u.limit - u.used), kind = !u.plan || u.plan === 'free' ? 'free uploads' : 'uploads'; return left ? `${left.toLocaleString('en-IN')} of ${u.limit.toLocaleString('en-IN')} ${kind} left.` : `You have used all ${u.limit.toLocaleString('en-IN')} ${kind}.`; };
+// Plan usage for the upload box and Storage page: photos stored and uploads left, with a warning near either limit.
+const uploadsLeftText = (u) => {
+  const n = (x) => x.toLocaleString('en-IN'), left = Math.max(0, u.upload_limit - u.uploads_used), room = Math.max(0, u.stored_limit - u.stored);
+  const kind = u.lifetime ? 'free uploads' : 'uploads this period';
+  let t = `${n(u.stored)} of ${n(u.stored_limit)} photos stored · ${n(left)} of ${n(u.upload_limit)} ${kind} left.`;
+  if (!left) t += u.lifetime ? ' Upgrade to upload more.' : ` Uploads renew on ${new Date(Date.parse(u.period_end + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10)}.`;
+  else if (!room) t += u.lifetime ? ' Storage full. Upgrade to upload more.' : ' Storage full. Delete photos or upgrade to upload more.';
+  else if (left <= u.upload_limit * 0.1 || room <= u.stored_limit * 0.1) t += ' Almost at your limit.';
+  return t;
+};
 const fmtBytes = (b) => (b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(2) + ' GB' : b >= 1024 ** 2 ? (b / 1024 ** 2).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
 async function storageView(view) {
   const s = await api('/storage');
@@ -981,12 +990,12 @@ async function storageView(view) {
     <div class="head-row"><h1 class="display">Storage</h1><button class="btn ghost" data-upload>Upload photos</button></div>
     <div class="st-big"><b>${fmtBytes(s.used_bytes)}</b><span>used of ${fmtBytes(s.quota_bytes)}</span></div>
     <div class="meter ${pct > 90 ? 'full' : ''}" role="meter" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100" aria-label="Storage used"><i style="width:${Math.max(pct, 0.5)}%"></i></div>
-    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText({ limit: s.upload_limit, used: s.uploads_used, plan: s.plan })}${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
+    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText(s)}${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
     <div class="stats">
       <div><b>${photos.toLocaleString('en-IN')}</b><span>Photos stored</span></div>
       <div><b>${withPhotos.length}</b><span>Projects with photos</span></div>
       <div><b>${photos ? fmtBytes(s.used_bytes / photos) : '—'}</b><span>Average per photo</span></div>
-      <div><b>${Math.max(0, s.upload_limit - s.uploads_used).toLocaleString('en-IN')}</b><span>More photos you can add</span></div>
+      <div><b>${Math.max(0, Math.min(s.upload_limit - s.uploads_used, s.stored_limit - s.stored)).toLocaleString('en-IN')}</b><span>More photos you can add</span></div>
     </div>
     <h2 class="h2">By project</h2>
     ${withPhotos.length ? `<div class="wtable st-table"><div class="wt-h"><span>Project</span><span>Photos</span><span>Space</span><span></span></div>
