@@ -1,4 +1,5 @@
 // Server code for piksnic (Cloudflare Worker + D1).
+import { createHash } from 'node:crypto';
 // Photographers and couples have accounts; guests use a wedding code plus a private guest token.
 
 const SESSION_DAYS = 30;
@@ -63,6 +64,77 @@ function b64ToDescriptor(b64) {
   for (let i = 0; i < 512; i++) u[i] = bin.charCodeAt(i);
   return u;
 }
+// ---------- cloud photo storage (any S3-compatible bucket: Cloudflare R2, Amazon S3, Backblaze B2 …) ----------
+// Set on the site's Environment: S3_ENDPOINT (e.g. https://<account>.r2.cloudflarestorage.com), S3_BUCKET,
+// S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and optionally S3_REGION (default "auto"). The bucket stays private:
+// every photo goes through servePhoto, which checks access first. Without these, photos stay in the database.
+const s3On = (env) => !!(env.S3_ENDPOINT && env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY);
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey('raw', typeof key === 'string' ? enc.encode(key) : key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return crypto.subtle.sign('HMAC', k, enc.encode(data));
+}
+const sha256Hex = async (data) => hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? enc.encode(data) : data));
+// One signed request (AWS Signature V4) to the bucket.
+async function s3(env, method, key, { body, query = '', headers = {} } = {}) {
+  const region = env.S3_REGION || 'auto', base = new URL(env.S3_ENDPOINT);
+  const path = `${base.pathname.replace(/\/$/, '')}/${env.S3_BUCKET}${key ? '/' + key.split('/').map(encodeURIComponent).join('/') : ''}`;
+  const amz = new Date().toISOString().replace(/[-:]|\.\d{3}/g, ''), day = amz.slice(0, 8);
+  const payload = await sha256Hex(body || '');
+  const h = { host: base.host, 'x-amz-content-sha256': payload, 'x-amz-date': amz };
+  for (const [k, v] of Object.entries(headers)) h[k.toLowerCase()] = v;
+  const names = Object.keys(h).sort();
+  const canonical = [method, path, query, names.map((n) => `${n}:${String(h[n]).trim()}\n`).join(''), names.join(';'), payload].join('\n');
+  const scope = `${day}/${region}/s3/aws4_request`;
+  let k = await hmac('AWS4' + env.S3_SECRET_ACCESS_KEY, day);
+  for (const part of [region, 's3', 'aws4_request']) k = await hmac(k, part);
+  const sig = hex(await hmac(k, ['AWS4-HMAC-SHA256', amz, scope, await sha256Hex(canonical)].join('\n')));
+  h.authorization = `AWS4-HMAC-SHA256 Credential=${env.S3_ACCESS_KEY_ID}/${scope}, SignedHeaders=${names.join(';')}, Signature=${sig}`;
+  delete h.host;
+  return fetch(`${base.origin}${path}${query ? '?' + query : ''}`, { method, headers: h, body });
+}
+async function s3Put(env, key, data) {
+  const r = await s3(env, 'PUT', key, { body: data, headers: { 'content-type': 'image/jpeg' } });
+  if (!r.ok) { console.error('storage put', r.status, (await r.text()).slice(0, 300)); throw new HttpError(502, 'The photo could not be saved to storage. Please try again.'); }
+}
+async function s3Delete(env, keys) {
+  for (let i = 0; i < keys.length; i += 1000) {
+    const body = enc.encode(`<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>${keys.slice(i, i + 1000).map((k) => `<Object><Key>${k}</Key></Object>`).join('')}</Delete>`);
+    const r = await s3(env, 'POST', '', { body, query: 'delete=', headers: { 'content-md5': createHash('md5').update(body).digest('base64'), 'content-type': 'application/xml' } });
+    if (!r.ok) { console.error('storage delete', r.status, (await r.text()).slice(0, 300)); throw new HttpError(502, 'The photos could not be removed from storage. Please try again.'); }
+  }
+}
+const blobKeys = (rows) => rows.filter((r) => r.blob_key).flatMap((r) => [`${r.blob_key}-full.jpg`, `${r.blob_key}-thumb.jpg`]);
+// Removes these photos' files from the bucket (before their rows are deleted).
+async function dropFiles(env, rows) {
+  const keys = blobKeys(rows);
+  if (!keys.length) return;
+  need(s3On(env), 503, 'Photo storage is not connected right now. Please try again later.');
+  await s3Delete(env, keys);
+}
+// A photo's file (full or thumb), from the bucket or, for older photos, from the database. Null when missing.
+async function photoFile(env, id, kind) {
+  const p = await env.DB.prepare('SELECT blob_key FROM photos WHERE id = ?').bind(id).first();
+  if (p?.blob_key) {
+    if (!s3On(env)) return null;
+    const r = await s3(env, 'GET', `${p.blob_key}-${kind}.jpg`);
+    return r.ok ? r.body : null;
+  }
+  const b = await env.DB.prepare('SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = ?').bind(id, kind).first();
+  return b ? toBytes(b.data) : null;
+}
+// Moves an older photo from the database into the bucket (done in the background the first time it is viewed).
+async function moveToCloud(env, id, studioId, weddingId) {
+  const { results } = await env.DB.prepare('SELECT kind, data FROM photo_blobs WHERE photo_id = ?').bind(id).all();
+  const full = results.find((b) => b.kind === 'full'), thumb = results.find((b) => b.kind === 'thumb');
+  if (!full || !thumb) return;
+  const key = `photos/${studioId}/${weddingId}/${randomHex(12)}`;
+  const f = toBytes(full.data), t = toBytes(thumb.data);
+  await Promise.all([s3Put(env, `${key}-full.jpg`, f), s3Put(env, `${key}-thumb.jpg`, t)]);
+  const r = await env.DB.prepare("UPDATE photos SET blob_key = ?, full_bytes = ?, thumb_bytes = ? WHERE id = ? AND blob_key = ''").bind(key, f.byteLength, t.byteLength, id).run();
+  if (!r.meta.changes) return s3Delete(env, [`${key}-full.jpg`, `${key}-thumb.jpg`]);
+  await env.DB.prepare('DELETE FROM photo_blobs WHERE photo_id = ?').bind(id).run();
+}
+
 function asFloats(blob) {
   const b = toBytes(blob);
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
@@ -651,8 +723,10 @@ async function storage(env, user) {
   const { results } = await env.DB.prepare(
     `SELECT w.id, w.couple, w.start_date, w.end_date, w.status,
        (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photos,
-       (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id WHERE p.wedding_id = w.id) AS bytes,
-       (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id WHERE p.wedding_id = w.id AND b.kind = 'thumb') AS thumb_bytes
+       (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id WHERE p.wedding_id = w.id)
+         + (SELECT COALESCE(SUM(p.full_bytes + p.thumb_bytes),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key != '') AS bytes,
+       (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id WHERE p.wedding_id = w.id AND b.kind = 'thumb')
+         + (SELECT COALESCE(SUM(p.thumb_bytes),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key != '') AS thumb_bytes
      FROM weddings w WHERE w.studio_id = ? ORDER BY bytes DESC`
   ).bind(user.studio_id).all();
   const s = await env.DB.prepare('SELECT storage_gb FROM studios WHERE id = ?').bind(user.studio_id).first();
@@ -736,6 +810,7 @@ async function updateWedding(req, env, user, id) {
 async function deleteWedding(env, user, id) {
   await ownWedding(env, user, id);
   const db = env.DB;
+  await dropFiles(env, (await db.prepare("SELECT blob_key FROM photos WHERE wedding_id = ? AND blob_key != ''").bind(id).all()).results);
   await db.batch([
     db.prepare('DELETE FROM photo_blobs WHERE photo_id IN (SELECT id FROM photos WHERE wedding_id = ?)').bind(id),
     db.prepare('UPDATE calendar_items SET wedding_id = NULL WHERE wedding_id = ?').bind(id),
@@ -896,20 +971,27 @@ async function uploadPhoto(req, env, user, wid) {
   let faces = [];
   try { faces = JSON.parse(form.get('faces') || '[]'); } catch { faces = []; }
   faces = Array.isArray(faces) ? faces.slice(0, 60).map(b64ToDescriptor) : [];
-  const p = await env.DB.prepare('INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
-    .bind(wid, eventId, str(form.get('filename'), 120), int(form.get('width')), int(form.get('height')), faces.length).first();
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', fullBuf),
-    env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumbBuf),
+  // Files go to the cloud bucket first, so a photo row never exists without its files.
+  const key = s3On(env) ? `photos/${w.studio_id}/${wid}/${randomHex(12)}` : '';
+  if (key) await Promise.all([s3Put(env, `${key}-full.jpg`, fullBuf), s3Put(env, `${key}-thumb.jpg`, thumbBuf)]);
+  const p = await env.DB.prepare('INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(wid, eventId, str(form.get('filename'), 120), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength).first();
+  const rows = [
+    ...(key ? [] : [
+      env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', fullBuf),
+      env.DB.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumbBuf),
+    ]),
     ...faces.map((d) => env.DB.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(p.id, wid, d.buffer)),
-  ]);
+  ];
+  if (rows.length) await env.DB.batch(rows);
   if (!w.cover_photo_id) await env.DB.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(p.id, wid).run();
   return json({ id: p.id, faces: faces.length }, 201);
 }
 async function deletePhoto(env, user, id) {
   requirePhotographer(user);
-  const p = await env.DB.prepare('SELECT p.id, p.wedding_id FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE p.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  const p = await env.DB.prepare('SELECT p.id, p.wedding_id, p.blob_key FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE p.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
   need(p, 404, 'Photo not found');
+  await dropFiles(env, [p]);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM photo_blobs WHERE photo_id = ?').bind(id),
     env.DB.prepare('DELETE FROM faces WHERE photo_id = ?').bind(id),
@@ -921,12 +1003,13 @@ async function deletePhoto(env, user, id) {
   return json({ ok: true });
 }
 
-async function servePhoto(req, env, user, id, kind, url) {
+async function servePhoto(req, env, user, id, kind, url, ctx) {
   need(kind === 'full' || kind === 'thumb', 404, 'Not found');
   // Only a logged-in person with live access gets the file; the address alone is never enough.
   need(user, 401, 'Please log in');
   const p = await env.DB.prepare(
-    `SELECT p.id, p.wedding_id, p.event_id, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download
+    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download,
+       EXISTS(SELECT 1 FROM users u WHERE u.studio_id = w.studio_id AND u.email LIKE '%@demo.local') AS demo
      FROM photos p JOIN weddings w ON w.id = p.wedding_id JOIN studios s ON s.id = w.studio_id WHERE p.id = ?`
   ).bind(id).first();
   need(p, 404, 'Not found');
@@ -942,11 +1025,13 @@ async function servePhoto(req, env, user, id, kind, url) {
   }
   need(ok, 403, 'Not allowed');
   if (dl) need(canDl, 403, 'Downloads are turned off for this gallery');
-  const b = await env.DB.prepare('SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = ?').bind(id, kind).first();
-  need(b, 404, 'Not found');
+  const file = await photoFile(env, id, kind);
+  need(file, 404, 'Not found');
+  // Older photos still in the database move to the cloud bucket in the background (not the demo's samples).
+  if (!p.blob_key && !p.demo && s3On(env) && ctx) ctx.waitUntil(moveToCloud(env, id, p.studio_id, p.wedding_id).catch((e) => console.error('move to cloud', id, e)));
   const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' };
   if (dl) headers['content-disposition'] = `attachment; filename="photo-${id}.jpg"`;
-  return new Response(toBytes(b.data), { headers });
+  return new Response(file, { headers });
 }
 
 // ---------- watermark: one transparent PNG logo per studio ----------
@@ -1112,9 +1197,9 @@ async function guestCover(env, user, code) {
   const { w } = await guestAccess(env, user, code);
   const pid = w.cover_photo_id || (await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ? ORDER BY id LIMIT 1').bind(w.id).first())?.id;
   need(pid, 404, 'No cover');
-  const b = await env.DB.prepare("SELECT data FROM photo_blobs WHERE photo_id = ? AND kind = 'thumb'").bind(pid).first();
-  need(b, 404, 'No cover');
-  return new Response(toBytes(b.data), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' } });
+  const file = await photoFile(env, pid, 'thumb');
+  need(file, 404, 'No cover');
+  return new Response(file, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' } });
 }
 async function refreshMatches(env, guest) {
   const { results: mine } = await env.DB.prepare('SELECT descriptor FROM guest_faces WHERE guest_id = ?').bind(guest.id).all();
@@ -1185,7 +1270,7 @@ async function guestDownloaded(req, env, user, code) {
 }
 
 // ---------- router ----------
-async function api(req, env, url) {
+async function api(req, env, url, ctx) {
   const p = url.pathname.replace(/^\/api/, '');
   const m = req.method;
   const user = await currentUser(req, env);
@@ -1252,7 +1337,7 @@ async function api(req, env, url) {
     if (m === 'DELETE') { await ownPayment(env, user, +r[1]); await env.DB.prepare('DELETE FROM payments WHERE id = ?').bind(+r[1]).run(); return json({ ok: true }); }
   }
   if ((r = p.match(/^\/photos\/(\d+)$/)) && m === 'DELETE') return deletePhoto(env, user, +r[1]);
-  if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, viewer, +r[1], r[2], url);
+  if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, viewer, +r[1], r[2], url, ctx);
 
   if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, viewer, r[1]);
   if (p === '/enter' && m === 'POST') return enterWithKey(req, env);
@@ -1283,11 +1368,11 @@ async function api(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await api(req, env, url);
+        return await api(req, env, url, ctx);
       } catch (e) {
         if (e instanceof HttpError) return fail(e.status, e.message);
         console.error(e);
