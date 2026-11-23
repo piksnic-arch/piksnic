@@ -105,7 +105,7 @@ async function s3Delete(env, keys) {
     if (!r.ok) { console.error('storage delete', r.status, (await r.text()).slice(0, 300)); throw new HttpError(502, 'The photos could not be removed from storage. Please try again.'); }
   }
 }
-const blobKeys = (rows) => rows.filter((r) => r.blob_key).flatMap((r) => [`${r.blob_key}-full.jpg`, `${r.blob_key}-thumb.jpg`]);
+const blobKeys = (rows) => rows.filter((r) => r.blob_key && !r.blob_key.startsWith('demo:')).flatMap((r) => [`${r.blob_key}-full.jpg`, `${r.blob_key}-thumb.jpg`]);
 // Removes these photos' files from the bucket (before their rows are deleted).
 async function dropFiles(env, rows) {
   const keys = blobKeys(rows);
@@ -116,6 +116,11 @@ async function dropFiles(env, rows) {
 // A photo's file (full or thumb), from the bucket or, for older photos, from the database. Null when missing.
 async function photoFile(env, id, kind) {
   const p = await env.DB.prepare('SELECT blob_key FROM photos WHERE id = ?').bind(id).first();
+  // The demo's sample photos are the site's own files (public/demo), shared by every demo account.
+  if (p?.blob_key?.startsWith('demo:')) {
+    const r = await env.ASSETS.fetch(new URL(`/demo/${kind === 'thumb' ? 't/' : ''}${p.blob_key.slice(5)}.jpg`, 'https://assets.local'));
+    return r.ok ? r.body : null;
+  }
   if (p?.blob_key) {
     if (!s3On(env)) return null;
     const r = await s3(env, 'GET', `${p.blob_key}-${kind}.jpg`);
@@ -135,6 +140,35 @@ async function moveToCloud(env, id, studioId, weddingId) {
   const r = await env.DB.prepare("UPDATE photos SET blob_key = ?, full_bytes = ?, thumb_bytes = ? WHERE id = ? AND blob_key = ''").bind(key, f.byteLength, t.byteLength, id).run();
   if (!r.meta.changes) return s3Delete(env, [`${key}-full.jpg`, `${key}-thumb.jpg`]);
   await env.DB.prepare('DELETE FROM photo_blobs WHERE photo_id = ?').bind(id).run();
+}
+// Empties the database of photo files, a few at a time in the background of API requests: real photos move to the
+// bucket, the demo's sample photos point at the site's own copies. Older demo samples are left to swapWeddingPhotos.
+let lastSweep = 0;
+async function sweepPhotos(env) {
+  if (Date.now() - lastSweep < 20000) return;
+  lastSweep = Date.now();
+  const cloud = s3On(env);
+  const samples = [...DEMO_NAMES].map((n) => `'${n}.jpg'`).join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM (SELECT p.id, p.filename, w.studio_id, w.id AS wedding_id,
+       EXISTS(SELECT 1 FROM users u WHERE u.studio_id = w.studio_id AND u.email LIKE '%@demo.local') AS demo
+     FROM photos p JOIN weddings w ON w.id = p.wedding_id
+     WHERE p.blob_key = '' AND EXISTS (SELECT 1 FROM photo_blobs b WHERE b.photo_id = p.id))
+     WHERE (demo AND filename IN (${samples})) OR (? AND NOT (demo AND filename IN (${samples}, ${OLD_WEDDING})))
+     ORDER BY id DESC LIMIT 12`
+  ).bind(cloud ? 1 : 0).all();
+  for (const p of results) {
+    const name = p.filename.replace(/\.jpg$/, '');
+    if (p.demo && DEMO_NAMES.has(name)) {
+      const size = (k) => `COALESCE((SELECT LENGTH(data) FROM photo_blobs WHERE photo_id = ${p.id} AND kind = '${k}'), 0)`;
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE photos SET blob_key = ?, full_bytes = ${size('full')}, thumb_bytes = ${size('thumb')} WHERE id = ? AND blob_key = ''`).bind(`demo:${name}`, p.id),
+        env.DB.prepare("DELETE FROM photo_blobs WHERE photo_id = ? AND EXISTS (SELECT 1 FROM photos WHERE id = ? AND blob_key != '')").bind(p.id, p.id),
+      ]);
+    } else if (cloud) {
+      await moveToCloud(env, p.id, p.studio_id, p.wedding_id).catch((e) => console.error('move to cloud', p.id, e));
+    }
+  }
 }
 
 function asFloats(blob) {
@@ -210,6 +244,7 @@ const DEMO_PHOTOS = {
   'Sports event': [['marathon-1', 1600, 1067], ['marathon-5', 1067, 1600], ['marathon-2', 1600, 1067], ['marathon-3', 1600, 1067], ['marathon-4', 1600, 1067], ['marathon-6', 1600, 1067], ['marathon-7', 1600, 1067]],
   Wedding: [['wedding-kiss', 1195, 1600], ['wedding-reception', 1600, 893], ['wedding-joke', 1600, 893], ['wedding-bride-tree', 1195, 1600], ['wedding-henna', 1600, 893], ['wedding-walk', 1600, 893], ['wedding-bride-forest', 1195, 1600], ['wedding-guests', 1600, 893], ['wedding-path', 1600, 893]],
 };
+const DEMO_NAMES = new Set(Object.values(DEMO_PHOTOS).flat().map(([n]) => n));
 
 async function demo(req, env, user) {
   const db = env.DB;
@@ -297,12 +332,10 @@ async function addDemoPhotos(req, env, weddingId, kind) {
     const full = await get(`/demo/${name}.jpg`), thumb = await get(`/demo/t/${name}.jpg`);
     if (!full || !thumb) continue;
     const codes = faces[name] || [];
-    const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(weddingId, `${name}.jpg`, wd, ht, codes.length).first();
-    await db.batch([
-      ...faceStmts(db, p.id, weddingId, codes),
-      db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'full', full),
-      db.prepare('INSERT INTO photo_blobs (photo_id, kind, data) VALUES (?, ?, ?)').bind(p.id, 'thumb', thumb),
-    ]);
+    // No copy of the file: the photo points at the site's own sample (see photoFile).
+    const p = await db.prepare('INSERT INTO photos (wedding_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+      .bind(weddingId, `${name}.jpg`, wd, ht, codes.length, `demo:${name}`, full.byteLength, thumb.byteLength).first();
+    if (codes.length) await db.batch(faceStmts(db, p.id, weddingId, codes));
     cover ??= p.id;
   }
   return cover;
@@ -1385,6 +1418,7 @@ export default {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
       try {
+        ctx?.waitUntil(sweepPhotos(env).catch((e) => console.error('photo sweep', e)));
         return await api(req, env, url, ctx);
       } catch (e) {
         if (e instanceof HttpError) return fail(e.status, e.message);
