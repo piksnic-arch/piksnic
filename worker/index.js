@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 const SESSION_DAYS = 30;
 const MATCH_THRESHOLD = 0.45; // face distance; lower is stricter (same person ~0.1–0.4, lookalikes ~0.5)
 const MAX_FULL_BYTES = 1_900_000;
-const FREE_STORAGE_GB = 1; // storage for free studios (paid plans raise studios.storage_gb)
+const FREE_STORAGE_GB = 2; // storage meter for free studios (paid plans raise studios.storage_gb)
+// Free photographers: a lifetime number of uploads (studios.upload_limit, default 1000); deleting never gives them back.
 
 // ---------- helpers ----------
 const json = (data, status = 200, headers = {}) =>
@@ -730,8 +731,8 @@ async function storage(env, user) {
          + (SELECT COALESCE(SUM(p.thumb_bytes),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key != '') AS thumb_bytes
      FROM weddings w WHERE w.studio_id = ? ORDER BY bytes DESC`
   ).bind(user.studio_id).all();
-  const s = await env.DB.prepare('SELECT storage_gb FROM studios WHERE id = ?').bind(user.studio_id).first();
-  return json({ weddings: results, quota_bytes: s.storage_gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0) });
+  const s = await env.DB.prepare('SELECT storage_gb, upload_limit, uploads_used FROM studios WHERE id = ?').bind(user.studio_id).first();
+  return json({ weddings: results, quota_bytes: s.storage_gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0), upload_limit: s.upload_limit, uploads_used: s.uploads_used });
 }
 
 const WEDDING_FIELDS = ['couple', 'city', 'venue', 'start_date', 'end_date', 'client_name', 'client_phone', 'client_email', 'status'];
@@ -776,7 +777,8 @@ async function weddingDetail(env, user, id) {
      FROM guests g WHERE g.wedding_id = ? ORDER BY g.id DESC LIMIT 100`
   ).bind(id).all();
   const clientUser = w.client_user_id ? await env.DB.prepare('SELECT name, email FROM users WHERE id = ?').bind(w.client_user_id).first() : null;
-  return json({ wedding: w, events, payments, tasks, crew, photos, guests, guestList, clientUser });
+  const uploads = await env.DB.prepare('SELECT upload_limit AS "limit", uploads_used AS used FROM studios WHERE id = ?').bind(w.studio_id).first();
+  return json({ wedding: w, events, payments, tasks, crew, photos, guests, guestList, clientUser, uploads });
 }
 
 async function updateWedding(req, env, user, id) {
@@ -964,14 +966,16 @@ async function uploadPhoto(req, env, user, wid) {
   need(full && thumb && typeof full !== 'string', 400, 'Missing photo');
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
   need(fullBuf.byteLength <= MAX_FULL_BYTES && thumbBuf.byteLength <= 400_000, 413, 'Photo is too large');
-  // The studio's storage limit: everything already stored (bucket and database) plus this photo.
-  const q = await env.DB.prepare(
-    `SELECT s.storage_gb,
-       (SELECT COALESCE(SUM(p.full_bytes + p.thumb_bytes),0) FROM photos p JOIN weddings x ON x.id = p.wedding_id WHERE x.studio_id = s.id AND p.blob_key != '')
-       + (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id JOIN weddings x ON x.id = p.wedding_id WHERE x.studio_id = s.id) AS used
-     FROM studios s WHERE s.id = ?`
-  ).bind(w.studio_id).first();
-  need(q.used + fullBuf.byteLength + thumbBuf.byteLength <= q.storage_gb * 1024 ** 3, 413, `Your storage is full (${q.storage_gb} GB). Delete some photos to upload more.`);
+  // Use one of the studio's lifetime uploads (atomic, so parallel uploads can't go over). Given back only if saving fails.
+  const used = await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used + 1 WHERE id = ? AND uploads_used < upload_limit RETURNING uploads_used').bind(w.studio_id).first();
+  if (!used) {
+    const s = await env.DB.prepare('SELECT upload_limit FROM studios WHERE id = ?').bind(w.studio_id).first();
+    throw new HttpError(403, `You have used all ${s.upload_limit.toLocaleString('en-IN')} free photo uploads.`);
+  }
+  try { return await savePhoto(env, w, wid, form, fullBuf, thumbBuf); }
+  catch (e) { await env.DB.prepare('UPDATE studios SET uploads_used = uploads_used - 1 WHERE id = ? AND uploads_used > 0').bind(w.studio_id).run(); throw e; }
+}
+async function savePhoto(env, w, wid, form, fullBuf, thumbBuf) {
   let eventId = int(form.get('event_id')) || null;
   if (eventId) {
     const ok = await env.DB.prepare('SELECT 1 FROM events WHERE id = ? AND wedding_id = ?').bind(eventId, wid).first();

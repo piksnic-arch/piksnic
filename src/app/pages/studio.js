@@ -562,7 +562,7 @@ async function photosTab(el, d) {
   let filter = 'all';
   el.innerHTML = `
   <div class="upload-box">
-    <div><b>Upload photos</b><p class="small muted">JPG or PNG. Faces are found automatically so guests can search with a selfie.</p></div>
+    <div><b>Upload photos</b><p class="small muted">JPG or PNG. Faces are found automatically so guests can search with a selfie.${d.uploads ? ` <span class="upl-left">${uploadsLeftText(d.uploads)}</span>` : ''}</p></div>
     <select class="upl-ev" aria-label="Section" ${d.events.length ? '' : 'hidden'}>${d.events.length ? '' : '<option value="">No section</option>'}${d.events.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>
     <label class="btn dark">Choose photos<input type="file" accept="image/*" multiple hidden class="upl" /></label>
     ${!d.photos.length && location.search.includes('samples') ? '<button class="btn ghost" data-sample>Add sample photos</button>' : ''}
@@ -628,7 +628,10 @@ async function photosTab(el, d) {
         form.append('filename', f.name); form.append('event_id', eventId);
         await api(`/weddings/${w.id}/photos`, { method: 'POST', form });
         ok++; faces += p.faces.length;
-      } catch (ex) { toast(`${f.name}: ${ex.message}`, 'bad'); }
+      } catch (ex) {
+        if (ex.status === 403) { toast(`${ex.message} ${files.length - n} photo${files.length - n === 1 ? ' was' : 's were'} not uploaded.`, 'bad'); break; }
+        toast(`${f.name}: ${ex.message}`, 'bad');
+      }
     }
     bar.style.width = '100%';
     toast(`${ok} photo${ok === 1 ? '' : 's'} uploaded · ${faces} faces found`);
@@ -966,6 +969,7 @@ async function guestsTab(el, d) {
 }
 
 // ---------- Storage ----------
+const uploadsLeftText = (u) => { const left = Math.max(0, u.limit - u.used); return left ? `${left.toLocaleString('en-IN')} of ${u.limit.toLocaleString('en-IN')} free uploads left.` : `You have used all ${u.limit.toLocaleString('en-IN')} free uploads.`; };
 const fmtBytes = (b) => (b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(2) + ' GB' : b >= 1024 ** 2 ? (b / 1024 ** 2).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
 async function storageView(view) {
   const s = await api('/storage');
@@ -977,12 +981,12 @@ async function storageView(view) {
     <div class="head-row"><h1 class="display">Storage</h1><button class="btn ghost" data-upload>Upload photos</button></div>
     <div class="st-big"><b>${fmtBytes(s.used_bytes)}</b><span>used of ${fmtBytes(s.quota_bytes)}</span></div>
     <div class="meter ${pct > 90 ? 'full' : ''}" role="meter" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100" aria-label="Storage used"><i style="width:${Math.max(pct, 0.5)}%"></i></div>
-    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
+    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText({ limit: s.upload_limit, used: s.uploads_used })}${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
     <div class="stats">
       <div><b>${photos.toLocaleString('en-IN')}</b><span>Photos stored</span></div>
       <div><b>${withPhotos.length}</b><span>Projects with photos</span></div>
       <div><b>${photos ? fmtBytes(s.used_bytes / photos) : '—'}</b><span>Average per photo</span></div>
-      <div><b>${photos ? Math.floor((s.quota_bytes - s.used_bytes) / (s.used_bytes / photos)).toLocaleString('en-IN') : '—'}</b><span>More photos you can add</span></div>
+      <div><b>${Math.max(0, s.upload_limit - s.uploads_used).toLocaleString('en-IN')}</b><span>More photos you can add</span></div>
     </div>
     <h2 class="h2">By project</h2>
     ${withPhotos.length ? `<div class="wtable st-table"><div class="wt-h"><span>Project</span><span>Photos</span><span>Space</span><span></span></div>
