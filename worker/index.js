@@ -1815,6 +1815,51 @@ async function guestDownloaded(req, env, user, code) {
   return json({ ok: true });
 }
 
+// ---------- site layout (set by the site owner in edit mode, shown to everyone) ----------
+const LAYOUT_KEYS = new Set(['calendar-reminders']);
+const layoutEditors = (env) => String(env.LAYOUT_EDITORS || 'vivekwanpartiwar@gmail.com').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+// In a local draft (localhost) any signed-in account may edit, so the owner can try it with a test account.
+const draftHost = (req) => { try { return ['localhost', '127.0.0.1', '0.0.0.0'].includes(new URL(req.url).hostname); } catch { return false; } };
+const canEditLayout = (user, env, req) => !!user?.email && (layoutEditors(env).includes(String(user.email).toLowerCase()) || (env.LAYOUT_DRAFT_OPEN !== '0' && draftHost(req)));
+const layoutText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : null);
+const layoutNum = (v, lo, hi) => (Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null);
+async function layoutRoute(req, env, user, key, m) {
+  need(LAYOUT_KEYS.has(key), 404, 'Not found');
+  if (m === 'GET') {
+    const row = await env.DB.prepare('SELECT layout FROM site_layouts WHERE layout_key = ?').bind(key).first();
+    let layout = null;
+    try { layout = row ? JSON.parse(row.layout) : null; } catch { layout = null; }
+    return json({ layout, can_edit: canEditLayout(user, env, req) }, 200, { 'cache-control': 'no-store' });
+  }
+  need(user, 401, 'Please log in.');
+  need(canEditLayout(user, env, req), 403, 'Only the site owner can change this layout.');
+  if (m === 'DELETE') {
+    await env.DB.prepare('DELETE FROM site_layouts WHERE layout_key = ?').bind(key).run();
+    return json({ ok: true });
+  }
+  need(m === 'PUT', 405, 'Method not allowed');
+  const b = await body(req);
+  const layout = {};
+  for (const [k, lo, hi] of [['x', 0, 20000], ['y', 0, 20000], ['w', 60, 4000], ['h', 40, 4000], ['bw', 100, 4000], ['pw', 100, 8000]]) {
+    if (b[k] == null) continue;
+    const v = layoutNum(b[k], lo, hi);
+    need(v != null, 400, 'That layout is not valid.');
+    layout[k] = v;
+  }
+  for (const [k, max] of [['title', 80], ['badge', 30]]) if (b[k] != null) { const t = layoutText(b[k], max); need(t != null, 400, 'That layout is not valid.'); layout[k] = t; }
+  if (b.lines != null) {
+    need(Array.isArray(b.lines) && b.lines.length <= 8, 400, 'Up to 8 lines of text.');
+    layout.lines = b.lines.map((t) => layoutText(t, 240)).filter((t) => t != null);
+  }
+  need(layout.pw, 400, 'That layout is not valid.');
+  need((layout.x == null) === (layout.y == null), 400, 'That layout is not valid.');
+  need((layout.w == null) === (layout.h == null), 400, 'That layout is not valid.');
+  await env.DB.prepare(`INSERT INTO site_layouts (layout_key, layout, updated_by, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(layout_key) DO UPDATE SET layout = excluded.layout, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`)
+    .bind(key, JSON.stringify(layout), user.id).run();
+  return json({ ok: true, layout });
+}
+
 // ---------- router ----------
 async function api(req, env, url, ctx) {
   const p = url.pathname.replace(/^\/api/, '');
@@ -1841,6 +1886,7 @@ async function api(req, env, url, ctx) {
   if (p === '/studio/watermark' && m === 'POST') return saveWatermark(req, env, user);
   if (p === '/studio/watermark' && m === 'DELETE') return removeWatermark(env, user);
   if (p === '/me' && m === 'GET') { if (isDemo(user)) await repairDemo(req, env, user); return me(user, env); }
+  if ((r = p.match(/^\/layout\/([a-z0-9-]{1,40})$/))) return layoutRoute(req, env, user, r[1], m);
   if ((r = p.match(/^\/invite\/([a-f0-9]{32})$/))) {
     if (m === 'GET') { const w = await readInvite(env, r[1]); return json({ ...w, taken: !!w.client_user_id }); }
     if (m === 'POST') return acceptInvite(req, env, r[1]);

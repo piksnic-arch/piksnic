@@ -279,8 +279,25 @@ function itemForm(o, it = {}) {
   });
 }
 
+// Edit mode for adjusting page layout: open a page with ?edit to turn it on (it lasts for this tab), ?edit=0 or Done to leave.
+function reminderEditing() {
+  const p = new URLSearchParams(location.search);
+  try {
+    if (p.has('edit')) { if (p.get('edit') === '0') sessionStorage.removeItem('piksnic-layout-edit'); else sessionStorage.setItem('piksnic-layout-edit', '1'); }
+    return sessionStorage.getItem('piksnic-layout-edit') === '1';
+  } catch { return p.has('edit') && p.get('edit') !== '0'; }
+}
+
 async function calendarView(view) {
-  const o = await api('/overview');
+  const [o, lay] = await Promise.all([api('/overview'), api('/layout/calendar-reminders').catch(() => ({ layout: null, can_edit: false }))]);
+  // The WhatsApp Reminders box layout is set by the site owner and is the same for every customer.
+  // Until the owner saves one, the box uses the layout set in the draft on 27 Nov 2026.
+  let shared = lay.layout || { x: 366, y: 449, w: 475, h: 99, bw: 640, pw: 878, title: 'Your personal assistant, right on WhatsApp.', badge: 'Coming soon', lines: ["Never lose track of what's next."] };
+  const canEditLayout = !!lay.can_edit;
+  // Saves go out one after another; <html data-layout-saving> is set while one is on its way.
+  let saving = Promise.resolve(), pendingSaves = 0;
+  // In edit mode the title, badge and each line of text can be typed into directly.
+  const ed = () => (canEditLayout && reminderEditing() ? ' contenteditable="plaintext-only" spellcheck="false"' : '');
   if (!cal) calJump(localToday());
   const all = calEntries(o);
   const row = (x, withDate) => `<li class="ag k-${x.kind} ${x.done ? 'done' : ''}"><b class="bar"></b>
@@ -311,14 +328,14 @@ async function calendarView(view) {
     view.innerHTML = `<div class="pad">
       <div class="head-row"><div><h1 class="display">Calendar</h1><p class="muted small">${monthCount} item${monthCount === 1 ? '' : 's'} in ${MONTH_NAMES[m]}</p></div>
         <div class="btns"><button class="btn dark" data-add>+ Add</button></div></div>
-      <section class="card reminder-card" aria-labelledby="whatsapp-reminders-title">
+      <section class="card reminder-card${canEditLayout && reminderEditing() ? ' editing' : ''}" aria-labelledby="whatsapp-reminders-title">
         <div class="reminder-inner">
-        <div class="row"><img class="wa-logo" src="/whatsapp-logo.svg" alt="" width="36" height="36" draggable="false" /><h3 id="whatsapp-reminders-title" class="grow">WhatsApp Reminders</h3><span class="badge">Coming soon</span></div>
-        <div class="reminder-position"><button class="btn sm ghost reminder-handle" aria-label="Drag WhatsApp Reminders card, or use arrow keys to move it" title="Hold and drag anywhere">⠿ Drag to move</button><button class="btn sm ghost" data-reminder-home>Reset position</button><button class="btn sm ghost" data-reminder-reset>Reset size</button></div>
-        <p>Your personal assistant, right on WhatsApp.</p>
+        <div class="row"><img class="wa-logo" src="/whatsapp-logo.svg" alt="" width="36" height="36" draggable="false" /><h3 id="whatsapp-reminders-title" class="grow" data-edit-text="title"${ed()}>${esc(shared.title ?? 'WhatsApp Reminders')}</h3>${(shared.badge ?? 'Coming soon') || ed() ? `<span class="badge" data-edit-text="badge"${ed()}>${esc(shared.badge ?? 'Coming soon')}</span>` : ''}</div>
+        ${(shared.lines ?? ['Your personal assistant, right on WhatsApp.']).map((t, i) => `<p class="reminder-line"><span data-edit-line="${i}"${ed()}>${esc(t)}</span>${ed() ? `<button class="reminder-line-del" data-line-del="${i}" aria-label="Remove this line" title="Remove this line">×</button>` : ''}</p>`).join('')}
         </div>
+        ${canEditLayout && reminderEditing() ? `<div class="reminder-edit-bar"><button class="reminder-handle" aria-label="Move the WhatsApp Reminders box (drag, or use arrow keys)" title="Drag to move">⠿ Move</button><button data-line-add>+ Add line</button><button data-reminder-home>Reset position</button><button data-reminder-reset>Reset size</button><button data-reminder-text-reset>Reset text</button><button data-reminder-done>Done</button></div>
         ${['n', 's', 'e', 'w', 'ne', 'nw', 'sw'].map((d) => `<span class="rz rz-${d}" data-rz="${d}" aria-hidden="true"></span>`).join('')}
-        <button class="reminder-resize" data-reminder-resize data-rz="se" aria-label="Resize WhatsApp Reminders card" title="Drag any edge or corner to resize"></button>
+        <button class="reminder-resize" data-reminder-resize data-rz="se" aria-label="Resize WhatsApp Reminders box" title="Drag any edge or corner to resize"></button>` : ''}
       </section>
       <div class="cal-legend" role="group" aria-label="Show or hide">${Object.entries(KIND).map(([k, l]) => `<button class="lg-item ${hide.has(k) ? 'off' : ''}" data-kind="${k}" aria-pressed="${!hide.has(k)}"><b class="k-${k}"></b>${l}</button>`).join('')}</div>
       <div class="cal2">
@@ -350,7 +367,22 @@ async function calendarView(view) {
   const wire = () => {
     const q = (s) => view.querySelectorAll(s);
     const card = view.querySelector('.reminder-card'), pad = card.parentElement;
-    const positionKey = `piksnic-calendar-reminders-xy-${session.user.id}`;
+    // Layout controls exist only in edit mode (?edit). Customers get the box at its saved size and spot, nothing else.
+    const editing = card.classList.contains('editing');
+    // Saved in pixels on the owner's screen (pw = its page width); narrower screens get it scaled down to fit.
+    const fit = () => (shared.pw ? Math.min(1, pad.clientWidth / shared.pw) : 1);
+    // On a phone, customers get the box in its normal place at full width (readable, never covering the calendar);
+    // the saved spot and size are for wider screens. The edited text is used everywhere.
+    const phoneView = !editing && pad.clientWidth < 600;
+    const savedPos = () => (!phoneView && Number.isFinite(shared.x) && Number.isFinite(shared.y) ? [shared.x * fit(), shared.y] : null);
+    const persist = () => {
+      if (!editing) return;
+      // Always saved (even when everything is reset), so a reset box doesn't fall back to the built-in starting layout.
+      const send = { method: 'PUT', body: { pw: Math.round(pad.clientWidth / fit()), ...shared } };
+      pendingSaves++; document.documentElement.dataset.layoutSaving = '1';
+      saving = saving.then(() => api('/layout/calendar-reminders', send)).catch((err) => toast(err.message || 'Could not save the layout'))
+        .finally(() => { if (--pendingSaves === 0) delete document.documentElement.dataset.layoutSaving; });
+    };
     if (getComputedStyle(pad).position === 'static') pad.style.position = 'relative';
     const clamp = (x, y) => [
       Math.round(Math.min(Math.max(0, x), Math.max(0, pad.clientWidth - card.offsetWidth))),
@@ -363,15 +395,16 @@ async function calendarView(view) {
       card.style.left = x + 'px'; card.style.top = y + 'px';
       return [x, y];
     };
-    const savePos = (xy) => { try { localStorage.setItem(positionKey, JSON.stringify(xy ? { x: xy[0], y: xy[1] } : null)); } catch { /* moved for this visit */ } };
-    const goHome = () => { card.classList.remove('floating'); card.style.left = card.style.top = ''; let saved = null; try { saved = localStorage.getItem(`piksnic-calendar-reminders-size-${session.user.id}`); } catch { /* none */ } if (!saved) setDefaultSize(); };
-    try { const p = JSON.parse(localStorage.getItem(positionKey) || 'null'); if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) floatAt(p.x, p.y); } catch { /* default place */ }
-    view.querySelector('[data-reminder-home]').onclick = () => { goHome(); try { localStorage.removeItem(positionKey); } catch { /* ignore */ } toast('WhatsApp Reminders back in place'); };
+    const savePos = (xy) => { if (!editing) return; if (xy) { const f = fit(); shared = { ...shared, x: Math.round(xy[0] / f), y: xy[1], pw: Math.round(pad.clientWidth / f) }; } else { delete shared.x; delete shared.y; } persist(); };
+    const goHome = () => { card.classList.remove('floating'); card.style.left = card.style.top = ''; if (!Number.isFinite(shared.w)) setDefaultSize(); };
+    { const p = savedPos(); if (p) floatAt(p[0], p[1]); }
+    const homeBtn = view.querySelector('[data-reminder-home]');
+    if (homeBtn) homeBtn.onclick = () => { goHome(); savePos(null); toast('WhatsApp Reminders back in place'); };
     const handle = view.querySelector('.reminder-handle');
     let drag = null;
     const endDrag = () => { drag = null; pad.classList.remove('reminder-dragging'); };
     card.onpointerdown = (e) => {
-      if (!e.isPrimary || e.button !== 0 || (e.target.closest('button, a, input') && !e.target.closest('.reminder-handle'))) return;
+      if (!editing || !e.isPrimary || e.button !== 0 || e.target.closest('[contenteditable]') || (e.target.closest('button, a, input') && !e.target.closest('.reminder-handle'))) return;
       const r = card.getBoundingClientRect(), pr = pad.getBoundingClientRect();
       drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: r.left - pr.left, y: r.top - pr.top, moving: false };
       card.setPointerCapture(e.pointerId);
@@ -393,7 +426,7 @@ async function calendarView(view) {
       if (moved) savePos(clamp(parseFloat(card.style.left), parseFloat(card.style.top)));
     };
     card.onpointercancel = card.onlostpointercapture = endDrag;
-    handle.onkeydown = (e) => {
+    if (handle) handle.onkeydown = (e) => {
       const s = e.shiftKey ? 50 : 10, d = { ArrowRight: [s, 0], ArrowLeft: [-s, 0], ArrowDown: [0, s], ArrowUp: [0, -s] }[e.key];
       if (!d) return;
       e.preventDefault();
@@ -402,13 +435,11 @@ async function calendarView(view) {
     };
     const onWinResize = () => { if (!document.body.contains(card)) return removeEventListener('resize', onWinResize); if (card.classList.contains('floating')) floatAt(parseFloat(card.style.left), parseFloat(card.style.top)); };
     addEventListener('resize', onWinResize);
-    const sizeKey = `piksnic-calendar-reminders-size-${session.user.id}`;
     const grip = view.querySelector('[data-reminder-resize]');
     // Everything inside the card is laid out once at a base size, then scaled as one piece to fit the card,
     // so text, logo, badge and buttons all grow and shrink together.
     const inner = card.querySelector('.reminder-inner');
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(sizeKey) || 'null'); } catch { /* default size */ }
+    const saved = !phoneView && Number.isFinite(shared.w) && Number.isFinite(shared.h) ? { w: shared.w * fit(), h: shared.h * fit(), bw: shared.bw } : null;
     const padCs = getComputedStyle(pad);
     const availW = pad.clientWidth - parseFloat(padCs.paddingLeft) - parseFloat(padCs.paddingRight);
     const baseW = Math.round(saved?.bw > 0 ? saved.bw : Math.min(availW, 640));
@@ -431,12 +462,12 @@ async function calendarView(view) {
     function setDefaultSize() { isDefault = true; card.style.width = baseW + borderX + 'px'; fitContent(); }
     const applySize = (s) => { if (!s) return setDefaultSize(); isDefault = false; card.style.width = s.w + 'px'; card.style.height = s.h + 'px'; fitContent(); };
     const storeSize = () => {
-      isDefault = false; try { localStorage.setItem(sizeKey, JSON.stringify({ w: Math.round(card.offsetWidth), h: Math.round(card.offsetHeight), bw: baseW })); } catch { /* resized for this visit */ } };
+      isDefault = false; if (!editing) return; const f = fit(); shared = { ...shared, w: Math.round(card.offsetWidth / f), h: Math.round(card.offsetHeight / f), bw: baseW, pw: Math.round(pad.clientWidth / f) }; persist(); };
     applySize(saved && saved.w > 0 && saved.h > 0 ? saved : null);
     const ro = new ResizeObserver(fitContent);
     ro.observe(card); ro.observe(inner);
     // Restore the saved spot again now that the saved size is applied (a wide default could have pushed it left).
-    try { const p = JSON.parse(localStorage.getItem(positionKey) || 'null'); if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) floatAt(p.x, p.y); } catch { /* default place */ }
+    { const p = savedPos(); if (p) floatAt(p[0], p[1]); }
     // Resize from any side or corner. Left/top edges keep the opposite edge where it is.
     const MIN_W = 160, MIN_H = 60;
     let rs = null;
@@ -475,7 +506,7 @@ async function calendarView(view) {
       storeSize();
       if (card.classList.contains('floating')) savePos(floatAt(parseFloat(card.style.left), parseFloat(card.style.top)));
     };
-    grip.onkeydown = (e) => {
+    if (grip) grip.onkeydown = (e) => {
       const step = e.shiftKey ? 40 : 10, d = { ArrowRight: [step, 0], ArrowLeft: [-step, 0], ArrowDown: [0, step], ArrowUp: [0, -step] }[e.key];
       if (!d) return;
       e.preventDefault();
@@ -485,10 +516,36 @@ async function calendarView(view) {
       fitContent();
       storeSize();
     };
-    view.querySelector('[data-reminder-reset]').onclick = () => {
+    // Text editing: typing saves shortly after you stop; adding/removing lines redraws the box.
+    let textTimer = 0;
+    const readText = () => {
+      const t = card.querySelector('[data-edit-text="title"]'), b = card.querySelector('[data-edit-text="badge"]');
+      shared = { ...shared, title: t.textContent.trim().slice(0, 80), badge: b ? b.textContent.trim().slice(0, 30) : '', lines: [...card.querySelectorAll('[data-edit-line]')].map((el) => el.textContent.trim().slice(0, 240)) };
+    };
+    const saveText = () => { clearTimeout(textTimer); textTimer = 0; readText(); persist(); };
+    if (editing) {
+      card.querySelectorAll('[contenteditable]').forEach((el) => {
+        el.oninput = () => { clearTimeout(textTimer); document.documentElement.dataset.layoutSaving = '1'; textTimer = setTimeout(saveText, 500); };
+        el.onblur = () => { if (textTimer) saveText(); };
+        el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } };
+      });
+      card.querySelectorAll('[data-line-del]').forEach((b) => (b.onclick = () => { readText(); shared.lines.splice(+b.dataset.lineDel, 1); persist(); draw(); }));
+      card.querySelector('[data-line-add]').onclick = () => {
+        readText();
+        if (shared.lines.length >= 8) return toast('Up to 8 lines of text');
+        shared.lines.push('New line'); persist(); draw();
+        const last = [...view.querySelectorAll('.reminder-card [data-edit-line]')].pop();
+        if (last) { last.focus(); getSelection().selectAllChildren(last); }
+      };
+      card.querySelector('[data-reminder-text-reset]').onclick = () => { clearTimeout(textTimer); textTimer = 0; delete shared.title; delete shared.badge; delete shared.lines; persist(); draw(); toast('Text back to the original'); };
+    }
+    const doneBtn = view.querySelector('[data-reminder-done]');
+    if (doneBtn) doneBtn.onclick = () => { if (textTimer) saveText(); try { sessionStorage.removeItem('piksnic-layout-edit'); } catch { /* ignore */ } history.replaceState(history.state, '', location.pathname); draw(); };
+    const resetBtn = view.querySelector('[data-reminder-reset]');
+    if (resetBtn) resetBtn.onclick = () => {
       applySize(null);
       keepInside();
-      try { localStorage.removeItem(sizeKey); } catch { /* nothing saved */ }
+      delete shared.w; delete shared.h; delete shared.bw; persist();
       toast('WhatsApp Reminders size reset');
     };
     q('[data-day]').forEach((b) => (b.onclick = () => { cal.sel = b.dataset.day; draw(); }));
@@ -1097,21 +1154,26 @@ async function accessManager(box, d) {
   let links = [];
   const draw = async () => {
     try { links = (await api(`/weddings/${w.id}/access`)).links; } catch (ex) { list.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; return; }
-    list.innerHTML = links.map((l) => {
+    const main = ['client', 'guest'].map((role) => links.filter((l) => l.role === role).sort((a, b) => (a.status !== 'ok') - (b.status !== 'ok') || a.id - b.id)[0]).filter(Boolean);
+    const older = links.filter((l) => !main.includes(l));
+    const row = (l) => {
       const perms = AX_FLAGS.filter(([k]) => l[k]).map(([, n]) => n).join(' · ') || 'No permissions';
       const evs = l.event_ids ? l.event_ids.split(',').map((id) => d.events.find((e) => e.id === +id)?.name).filter(Boolean).join(', ') : '';
       const state = { revoked: 'Turned off', expired: 'Expired', full: 'Limit reached' }[l.status] || '';
       const people = l.people.filter((x) => !x.revoked_at).length;
+      const active = l.people.filter((x) => !x.revoked_at);
       return `<div class="ax-row ${l.status === 'ok' || l.status === 'full' ? '' : 'off'}">
-        <div class="ax-main"><b>${esc(l.label)}</b>${state ? ` <em class="ax-st">${state}</em>` : ''}
+        <div class="ax-main"><b>${l.role === 'client' ? 'Client / host' : 'Guests'}</b>${state ? ` <em class="ax-st">${state}</em>` : ''}
           <small class="ax-key">${l.role === 'client' ? 'Host' : 'Guest'} key <b>${esc(fmtKey(l.key))}</b></small>
           <small>${perms}${evs ? ' · only ' + esc(evs) : ''}</small>
           <small>${people}${l.max_uses ? ' of ' + l.max_uses : ''} ${people === 1 && !l.max_uses ? 'person' : 'people'}${l.expires_on ? ' · until ' + fmtDate(l.expires_on) : ' · no expiry'}</small></div>
-        <div class="btns"><button type="button" class="btn sm ghost" data-ax-share="${l.id}">Copy link + key</button><button type="button" class="btn sm ghost" data-ax-copy="${l.id}">Copy key</button><button type="button" class="btn sm ghost" data-ax-new-key="${l.id}">Replace key</button><button type="button" class="btn sm ghost" data-ax-edit="${l.id}">Edit</button>
-          <button type="button" class="btn sm ghost" data-ax-off="${l.id}">${l.revoked_at ? 'Turn on' : 'Turn off'}</button></div>
-        ${l.people.length ? `<ul class="ax-people">${l.people.map((x) => `<li class="${x.revoked_at ? 'off' : ''}"><span>${esc(x.name)}${x.email ? ` <small>${esc(x.email)}</small>` : ''}</span><button type="button" class="link" data-ax-person="${x.id}" data-kind="${x.kind}" data-rev="${x.revoked_at ? 0 : 1}">${x.revoked_at ? 'Give access again' : 'Remove'}</button></li>`).join('')}</ul>` : ''}
+        <div class="btns"><button type="button" class="btn sm" data-ax-share="${l.id}">Copy link + key</button>
+          <details class="ax-more"><summary>More</summary><div><button type="button" class="link" data-ax-copy="${l.id}">Copy key only</button><button type="button" class="link" data-ax-edit="${l.id}">Edit access</button><button type="button" class="link" data-ax-off="${l.id}">${l.revoked_at ? 'Turn on' : 'Turn off'}</button><button type="button" class="link" data-ax-new-key="${l.id}">Replace key</button></div></details></div>
+        ${active.length ? `<ul class="ax-people">${active.map((x) => `<li class="${x.revoked_at ? 'off' : ''}"><span>${esc(x.name)}${x.email ? ` <small>${esc(x.email)}</small>` : ''}</span><button type="button" class="link" data-ax-person="${x.id}" data-kind="${x.kind}" data-rev="${x.revoked_at ? 0 : 1}">${x.revoked_at ? 'Give access again' : 'Remove'}</button></li>`).join('')}</ul>` : ''}
       </div>`;
-    }).join('') || '<p class="muted small">No access keys yet.</p>';
+    };
+    list.innerHTML = (main.map(row).join('') || '<p class="muted small">No access keys yet.</p>')
+      + (older.length ? `<details class="ax-older"><summary>Older keys (${older.length})</summary>${older.map(row).join('')}</details>` : '');
     box.querySelectorAll('[data-ax-new]').forEach((b) => { b.hidden = links.some((l) => l.role === b.dataset.axNew); });
     list.querySelectorAll('[data-ax-share]').forEach((b) => (b.onclick = () => {
       const l = links.find((x) => x.id === +b.dataset.axShare);

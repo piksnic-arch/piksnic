@@ -5,12 +5,27 @@ const base = process.env.TEST_BASE;
 assert(base, 'Set TEST_BASE to a local draft');
 const browser = await chromium.launch({ headless: true });
 try {
+  // The site owner (allowed to change the layout: LAYOUT_EDITORS on the test server) and an ordinary customer.
+  const OWNER = { email: 'layout-owner@test.local', password: 'Local-calendar-check-42!' };
   const context = await browser.newContext();
-  const response = await context.request.post(base + '/api/signup', {
-    headers: { Origin: base },
-    data: { role: 'photographer', name: 'Calendar Test', studio: 'Calendar Test', email: `calendar-${Date.now()}@test.local`, password: 'Local-calendar-check-42!' },
-  });
+  let response = await context.request.post(base + '/api/signup', { headers: { Origin: base }, data: { role: 'photographer', name: 'Layout Owner', studio: 'Layout Owner', ...OWNER } });
+  if (!response.ok()) response = await context.request.post(base + '/api/login', { headers: { Origin: base }, data: OWNER });
   assert(response.ok(), await response.text());
+  const meta = await (await context.request.get(base + '/api/layout/calendar-reminders')).json();
+  assert.equal(meta.can_edit, true, 'owner may edit the layout (start the test server with --var LAYOUT_EDITORS:layout-owner@test.local)');
+  assert((await context.request.delete(base + '/api/layout/calendar-reminders', { headers: { Origin: base } })).ok(), 'clear earlier layout');
+  const custCtx = await browser.newContext();
+  assert((await custCtx.request.post(base + '/api/signup', { headers: { Origin: base }, data: { role: 'photographer', name: 'Customer', studio: 'Customer', email: `calendar-${Date.now()}@test.local`, password: 'Local-calendar-check-42!' } })).ok());
+  assert.equal((await (await custCtx.request.get(base + '/api/layout/calendar-reminders')).json()).can_edit, false, 'customers may not edit');
+  assert.equal((await custCtx.request.put(base + '/api/layout/calendar-reminders', { headers: { Origin: base }, data: { x: 0, y: 0, pw: 900 } })).status(), 403, 'customer cannot save a layout');
+  const cust = await custCtx.newPage();
+  await cust.setViewportSize({ width: 1280, height: 1000 });
+  // With nothing saved, customers get the built-in starting layout (the owner's draft layout).
+  await cust.goto(base + '/studio/calendar'); await cust.locator('.reminder-card').waitFor();
+  assert.equal((await cust.locator('.reminder-card h3').textContent()).trim(), 'Your personal assistant, right on WhatsApp.', 'starting title');
+  assert.equal(await cust.locator('.reminder-card').evaluate((el) => el.classList.contains('floating')), true, 'starting spot');
+  // The rest of this test starts from the plain original box.
+  assert((await context.request.put(base + '/api/layout/calendar-reminders', { headers: { Origin: base }, data: { pw: 900 } })).ok(), 'plain original box');
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -20,12 +35,45 @@ try {
     const [c, p] = [await card.boundingBox(), await pad.boundingBox()];
     return { x: c.x - p.x, y: c.y - p.y, w: c.width, h: c.height, pw: p.width, ph: p.height };
   };
+  const settle = () => page.waitForFunction(() => !document.documentElement.dataset.layoutSaving);
   const inside = (r) => r.x >= -1 && r.y >= -1 && r.x + r.w <= r.pw + 1 && r.y + r.h <= r.ph + 1;
 
   await page.setViewportSize({ width: 1280, height: 1000 });
-  await page.goto(base + '/studio/calendar');
+  // Customer view: clean box, no controls, cannot be moved or resized, even with ?edit.
+  for (const route of ['/studio/calendar', '/studio/calendar?edit']) {
+    await cust.goto(base + route);
+    const cc = cust.locator('.reminder-card');
+    await cc.waitFor();
+    assert.equal(await cust.locator('.reminder-edit-bar, [data-rz], .reminder-handle').count(), 0, 'no edit controls for customers ' + route);
+    for (const t of ['Drag to move', 'Reset position', 'Reset size', 'Move', 'Done']) assert.equal(await cc.getByText(t, { exact: true }).count(), 0, `no "${t}" label`);
+    assert.equal(await cc.evaluate((el) => getComputedStyle(el).touchAction), 'auto', 'phones can scroll past the box');
+    const b0 = await cc.boundingBox(); await cust.mouse.move(b0.x + 200, b0.y + 60); await cust.mouse.down(); await cust.mouse.move(b0.x + 400, b0.y + 300, { steps: 8 }); await cust.mouse.up();
+    const b1 = await cc.boundingBox(); assert(Math.abs(b1.x - b0.x) < 1 && Math.abs(b1.y - b0.y) < 1, 'customers cannot drag');
+    await cc.screenshot({ path: '/tmp/card-customer.png' });
+  }
+  console.log('PASS customer view: no buttons or labels, not draggable, page scrolls on phones');
+  await page.goto(base + '/studio/calendar?edit');
   await card.waitFor();
+  assert.equal(await page.locator('.reminder-edit-bar').count(), 1, 'edit controls with ?edit');
   assert.equal(await card.evaluate((el) => el.classList.contains('floating')), false, 'starts in its normal place');
+  // Text editing: title, badge and lines can be changed, added and removed; customers see the result.
+  {
+    const title = card.locator('[data-edit-text="title"]');
+    await title.click(); await page.keyboard.press('Control+A'); await page.keyboard.type('Reminders on WhatsApp'); await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: '+ Add line', exact: true }).click();
+    await page.keyboard.type('Second line here'); await page.keyboard.press('Enter');
+    await settle();
+    assert.equal(await card.locator('[data-edit-line]').count(), 2, 'line added');
+    await card.locator('[data-line-del="0"]').click(); await settle();
+    assert.deepEqual(await card.locator('[data-edit-line]').allTextContents(), ['Second line here'], 'first line removed');
+    await cust.goto(base + '/studio/calendar'); const cc = cust.locator('.reminder-card'); await cc.waitFor();
+    assert.equal((await cc.locator('h3').textContent()).trim(), 'Reminders on WhatsApp', 'customer sees new title');
+    assert.deepEqual((await cc.locator('.reminder-line').allTextContents()).map((t) => t.trim()), ['Second line here'], 'customer sees edited lines');
+    assert.equal(await cc.locator('[contenteditable], [data-line-del]').count(), 0, 'customer cannot edit text');
+    await page.getByRole('button', { name: 'Reset text', exact: true }).click(); await settle();
+    assert.equal((await card.locator('[data-edit-text="title"]').textContent()).trim(), 'WhatsApp Reminders', 'reset text');
+    console.log('PASS text editing: change title, add and remove lines, customers see it, reset text');
+  }
   const start = await rel();
 
   // Mouse: drag diagonally (right and down) by the handle.
@@ -40,9 +88,9 @@ try {
   assert(Math.abs(moved.x - Math.min(start.x + 150, maxX)) < 3 && Math.abs(moved.y - start.y - 220) < 3, `moved right+down: ${JSON.stringify([start, moved])}`);
   assert(inside(moved), 'stays inside the page panel');
 
-  // Mouse: drag by the card body to the left and up.
-  const body = page.getByText('Your personal assistant, right on WhatsApp.');
-  const b = await body.boundingBox();
+  // Mouse: drag by an empty part of the card body to the left and up (text itself is for typing in edit mode).
+  const lineBox = await page.getByText('Your personal assistant, right on WhatsApp.').boundingBox(), cb0 = await card.boundingBox();
+  const b = { x: cb0.x + cb0.width - 90, y: lineBox.y };
   await page.mouse.move(b.x + 10, b.y + 5);
   await page.mouse.down();
   await page.mouse.move(b.x + 10 - 100, b.y + 5 - 80, { steps: 10 });
@@ -69,7 +117,7 @@ try {
   assert(inside(edge), `clamped inside: ${JSON.stringify(edge)}`);
 
   // Saved after reload and after month change.
-  await page.reload(); await card.waitFor();
+  await settle(); await page.reload(); await card.waitFor();
   const reloaded = await rel();
   assert(Math.abs(reloaded.x - edge.x) < 3 && Math.abs(reloaded.y - edge.y) < 3, 'position saved after reload');
   await page.getByRole('button', { name: 'Next month', exact: true }).click();
@@ -99,7 +147,7 @@ try {
   const after = await rel();
   assert(after.w < before.w - 200 && after.h > before.h + 100, `resized: ${JSON.stringify([before, after])}`);
   assert(Math.abs(after.x - before.x) < 3 && Math.abs(after.y - before.y) < 3, 'resizing does not move the card');
-  await page.reload(); await card.waitFor();
+  await settle(); await page.reload(); await card.waitFor();
   const afterReload = await rel();
   assert(Math.abs(afterReload.w - after.w) < 2 && Math.abs(afterReload.h - after.h) < 2, 'size saved');
   await page.getByRole('button', { name: 'Reset size', exact: true }).click();
@@ -141,7 +189,7 @@ try {
   assert(await contentFits(), 'all content inside the card at the smallest size');
   assert(inside(r1), 'still inside after resizing');
   const final = await rel();
-  await page.reload(); await card.waitFor();
+  await settle(); await page.reload(); await card.waitFor();
   const kept = await rel();
   near(kept.w, final.w, 'size saved'); near(kept.x, final.x, 'x saved'); near(kept.y, final.y, 'y saved');
   const logo = page.locator('.reminder-card img.wa-logo');
@@ -157,7 +205,7 @@ try {
   assert.equal(await page.getByText("we'll make sure you never miss a thing").count(), 0, 'second sentence removed');
   const measure = () => page.evaluate(() => {
     const g = (s) => document.querySelector(s).getBoundingClientRect();
-    return { card: g('.reminder-card').width, title: g('#whatsapp-reminders-title').height, logo: g('.wa-logo').width, badge: g('.reminder-card .badge').width, btn: g('.reminder-handle').width, text: g('.reminder-inner > p').height };
+    return { card: g('.reminder-card').width, title: g('#whatsapp-reminders-title').height, logo: g('.wa-logo').width, badge: g('.reminder-card .badge').width, text: g('.reminder-inner > p').height };
   });
   const m0 = await measure();
   assert(await contentFits(), 'default fits');
@@ -169,7 +217,7 @@ try {
   const m1 = await measure();
   const ratio = m1.logo / m0.logo;
   assert(ratio > 0.5 && ratio < 0.7, `logo scaled down: ${ratio}`);
-  for (const k of ['title', 'badge', 'btn', 'text']) assert(Math.abs(m1[k] / m0[k] - ratio) < 0.04, `${k} scaled with logo: ${m1[k] / m0[k]} vs ${ratio}`);
+  for (const k of ['title', 'badge', 'text']) assert(Math.abs(m1[k] / m0[k] - ratio) < 0.04, `${k} scaled with logo: ${m1[k] / m0[k]} vs ${ratio}`);
   assert(await contentFits(), 'small fits');
   await page.locator('.reminder-card').screenshot({ path: '/tmp/card-small.png' });
   // Grow larger than default.
@@ -180,15 +228,56 @@ try {
   await page.mouse.move(se.x + se.width / 2 + (760 - cb1.width), se.y + se.height / 2 + (230 - cb1.height), { steps: 10 }); await page.mouse.up();
   const m2 = await measure();
   assert(m2.logo > m0.logo * 1.05, `logo bigger: ${m2.logo} vs ${m0.logo}`);
-  for (const k of ['title', 'badge', 'btn', 'text']) assert(Math.abs(m2[k] / m0[k] - m2.logo / m0.logo) < 0.04, `${k} grew with logo`);
+  for (const k of ['title', 'badge', 'text']) assert(Math.abs(m2[k] / m0[k] - m2.logo / m0.logo) < 0.04, `${k} grew with logo`);
   assert(await contentFits(), 'large fits');
-  await page.reload(); await card.waitFor();
+  await settle(); await page.reload(); await card.waitFor();
   const m3 = await measure();
   assert(Math.abs(m3.logo - m2.logo) < 1, 'scaled size kept after reload');
   await page.locator('.reminder-card').screenshot({ path: '/tmp/card-large.png' });
   await page.getByRole('button', { name: 'Reset size', exact: true }).click();
   const m4 = await measure();
   assert(Math.abs(m4.logo - m0.logo) < 1, 'reset size restores normal scale');
+  // Bigger, easy-to-see Coming soon badge.
+  const badge = await page.locator('.reminder-card .badge').evaluate((el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return { size: parseFloat(cs.fontSize), bg: cs.backgroundColor, h: r.height, text: el.textContent }; });
+  assert.equal(badge.text, 'Coming soon');
+  assert(badge.size >= 15 && badge.h >= 30, `badge big: ${JSON.stringify(badge)}`);
+  assert.equal(badge.bg, 'rgb(37, 211, 102)', 'badge is WhatsApp green');
+  // The owner's layout is what every customer sees.
+  {
+    const hb = await handle.boundingBox();
+    await page.mouse.move(hb.x + 10, hb.y + hb.height / 2); await page.mouse.down(); await page.mouse.move(hb.x + 260, hb.y + 140, { steps: 8 }); await page.mouse.up();
+    const g = await page.locator('.reminder-card [data-rz="e"]').boundingBox();
+    await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2); await page.mouse.down(); await page.mouse.move(g.x - 120, g.y + g.height / 2, { steps: 6 }); await page.mouse.up();
+    await settle();
+    const own = await rel();
+    await cust.goto(base + '/studio/calendar');
+    const cc = cust.locator('.reminder-card'); await cc.waitFor();
+    const [c, p] = [await cc.boundingBox(), await cust.locator('#view > .pad').boundingBox()];
+    assert(Math.abs(c.x - p.x - own.x) < 3 && Math.abs(c.y - p.y - own.y) < 3 && Math.abs(c.width - own.w) < 3 && Math.abs(c.height - own.h) < 3, `customer sees owner layout ${JSON.stringify([own, c, p])}`);
+    await cust.setViewportSize({ width: 390, height: 900 }); await cust.reload(); await cc.waitFor();
+    const [c2, p2] = [await cc.boundingBox(), await cust.locator('#view > .pad').boundingBox()];
+    assert(c2.x >= p2.x - 1 && c2.x + c2.width <= p2.x + p2.width + 1, 'owner layout fits a phone');
+    assert.equal(await cc.evaluate((el) => el.classList.contains('floating')), false, 'on a phone the box sits in its normal place');
+    assert(parseFloat(await cc.evaluate((el) => getComputedStyle(el).getPropertyValue('--reminder-scale'))) > 0.45, 'text readable on a phone');
+    { const calBox = await cust.locator('.cal2').first().boundingBox(); assert(c2.y + c2.height <= calBox.y + 1 || c2.y >= calBox.y + calBox.height - 1, 'box does not cover the calendar on a phone'); }
+    assert(await cust.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling for customer phone');
+    await cc.screenshot({ path: '/tmp/card-old-saved.png' });
+    console.log('PASS customers see the owner layout (same spot and size; scaled to fit phones)');
+  }
+  await page.locator('.reminder-card').screenshot({ path: '/tmp/card-old-saved.png' });
+  await page.getByRole('button', { name: 'Reset size', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset position', exact: true }).click();
+  await page.locator('.reminder-card').screenshot({ path: '/tmp/card-default.png' });
+  {
+    const before = await rel();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    assert.equal(await page.locator('.reminder-edit-bar, [data-rz]').count(), 0, 'Done hides the controls');
+    await settle(); await page.reload(); await card.waitFor();
+    assert.equal(await page.locator('.reminder-edit-bar').count(), 0, 'stays out of edit mode after reload');
+    const after = await rel();
+    assert(Math.abs(after.x - before.x) < 3 && Math.abs(after.w - before.w) < 3, 'layout kept after leaving edit mode');
+    await settle(); await page.goto(base + '/studio/calendar?edit'); await card.waitFor();
+  }
   console.log('PASS proportional scaling: logo, title, badge, buttons and text scale together (smaller and larger), always fit, kept after reload, reset');
 
   // Touch on a phone-sized screen.
@@ -196,7 +285,7 @@ try {
   await page.setViewportSize({ width: 390, height: 900 });
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
-  await page.reload(); await card.waitFor();
+  await settle(); await page.reload(); await card.waitFor();
   const phoneStart = await rel();
   h = await handle.boundingBox();
   const tx = h.x + 20, ty = h.y + h.height / 2;

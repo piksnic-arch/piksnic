@@ -25,6 +25,7 @@ try{
  await page.locator('summary').filter({hasText:/^Gallery name$/}).click();await page.locator('[name=gallery_title]').fill('Saved minimal gallery');
  await page.getByText('Access & downloads',{exact:true}).click();await page.locator('[data-ax-share]').first().waitFor();
  assert.equal(await page.locator('[data-ax-new]:visible').count(),0);
+ assert.equal(await page.locator('.ax-row:visible').count(),2);assert.equal(await page.locator('[data-ax-new-key]:visible').count(),0);
  await page.locator('[data-ax-share]').first().click();const copied=await page.evaluate(()=>navigator.clipboard.readText());assert(copied.includes('/p/'+first.gallery_token));assert(copied.replace(/-/g,'').includes(first.key));
  assert.equal((await api(`/weddings/${w.id}/keys`,'POST',{role:'client'})).key,first.key);
  await page.getByRole('button',{name:'Save gallery',exact:true}).click();await page.getByText('Gallery saved and shared',{exact:true}).waitFor();
