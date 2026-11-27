@@ -1,5 +1,6 @@
 // Photo grid + full-screen viewer shared by the studio, couple and guest pages.
 import { esc } from './ui.js';
+import { holdUpdates } from './updates.js';
 import { wmBytes, wmBlob, saveBlob } from './watermark.js';
 
 // photos: [{id, …}], src(photo, 'thumb'|'full') → url, overlay(photo) → html for buttons on the tile.
@@ -52,10 +53,14 @@ export function lightbox(photos, start, src, actions = () => '', wm = null) {
 // One photo is downloaded directly. Photos are stored as-is (JPEGs do not compress further).
 // With a watermark (wm), every photo is saved with the studio's logo drawn in.
 export async function downloadAll(urls, onProgress, name = 'photos', wm = null) {
+  const releaseUpdate = holdUpdates();
+  try {
+  if (!urls.length) throw new Error('There are no photos to download.');
   if (urls.length === 1 && wm) { saveBlob(await wmBlob(urls[0], wm), `${name}.jpg`); onProgress?.(1, 1); return; }
   if (urls.length === 1) {
-    const a = document.createElement('a');
-    a.href = urls[0]; a.download = ''; document.body.append(a); a.click(); a.remove();
+    const r = await fetch(urls[0], { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('The photo could not be downloaded. Please try again.');
+    saveBlob(await r.blob(), `${name}.jpg`);
     onProgress?.(1, 1);
     return;
   }
@@ -65,18 +70,20 @@ export async function downloadAll(urls, onProgress, name = 'photos', wm = null) 
   const worker = async () => {
     while (queue.length) {
       const [u, i] = queue.shift();
-      if (wm) { try { files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, await wmBytes(u, wm)]; } catch { /* skip */ } } else {
+      if (wm) { files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, await wmBytes(u, wm)]; } else {
         const r = await fetch(u, { credentials: 'same-origin' });
-        if (r.ok) files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, new Uint8Array(await r.arrayBuffer())];
+        if (!r.ok) throw new Error(`Photo ${i + 1} could not be downloaded. No ZIP was saved. Please try again.`);
+        files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, new Uint8Array(await r.arrayBuffer())];
       }
       onProgress?.(++done, urls.length);
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  const blob = zipStore(files.filter(Boolean));
+  const blob = zipStore(files);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = `${name}.zip`; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } finally { releaseUpdate(); }
 }
 
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();

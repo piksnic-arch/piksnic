@@ -1,8 +1,10 @@
 // Sign up = a short onboarding: pick who you are, then a few quiet steps in the glass look of the inside pages.
 // Photographer → studio dashboard. Client/host → their home (gallery once a photographer links them).
-// Guest → no account: open photos with the code or link from the QR card.
+// Hosts and guests sign in first, then enter their role-specific private gallery key.
 import { api, esc, field, logoHtml, fmtDate } from '../ui.js';
 import { go, loadSession, logout, session } from '../main.js';
+import { googleSlot, mountGoogle, pendingGoogle, clearGoogle } from '../google-auth.js';
+import { loginPage } from './auth.js';
 
 const KINDS = ['Wedding', 'Pre-wedding', 'Engagement', 'Birthday', 'Baby & family', 'Maternity', 'Portrait', 'Fashion', 'Corporate event', 'Product & brand', 'Other'];
 
@@ -12,7 +14,7 @@ const ICON = {
   guest: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/></svg>',
 };
 
-function frame(app, inner) {
+export function frame(app, inner) {
   document.body.className = 'glass ob-page' + (localStorage.getItem('theme') === 'dusk' ? ' dusk' : '');
   app.innerHTML = `
   <header class="fr-top"><a class="fr-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a></header>
@@ -30,11 +32,10 @@ export function signupFlow(app) {
     ${dots(1, 3)}
     <p class="ob-eye">Welcome to <span class="pk-name">piksnic</span></p>
     <h1 class="ob-h">Who are you?</h1>
-    <p class="ob-sub">We'll set things up for you. It takes a minute.</p>
     <div class="ob-roles">
       <button type="button" class="ob-role" data-role="photographer">${ICON.photographer}<span><b>Photographer</b><small>Run your studio, deliver galleries</small></span></button>
       <button type="button" class="ob-role" data-role="client">${ICON.client}<span><b>Client or host</b><small>See and pick photos from your event</small></span></button>
-      <button type="button" class="ob-role" data-role="guest">${ICON.guest}<span><b>Guest</b><small>Find your photos, no account needed</small></span></button>
+      <button type="button" class="ob-role" data-role="guest">${ICON.guest}<span><b>Guest</b><small>Sign in and find your photos</small></span></button>
     </div>
     <p class="ob-alt">Already have an account? <a href="/login" data-link>Log in</a></p>`);
   app.querySelectorAll('[data-role]').forEach((b) => (b.onclick = () => {
@@ -53,8 +54,8 @@ function roleForm(app, role) {
   const photo = role === 'photographer';
   const details = photo ? `
       ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
-      ${field('Studio name', 'studio', { required: true, placeholder: 'e.g. Kapoor Films' })}
-      <div class="ob-row">${field('Mobile (for WhatsApp)', 'phone', { type: 'tel', placeholder: '98xxxxxxxx', attrs: 'autocomplete="tel"' })}${field('City', 'city', { placeholder: 'e.g. Jaipur' })}</div>
+      ${field('Studio name', 'studio', { required: true })}
+      <div class="ob-row">${field('Mobile (for WhatsApp)', 'phone', { type: 'tel', attrs: 'autocomplete="tel"' })}${field('City', 'city', {})}</div>
       ${field('Website or Instagram (optional)', 'website', { placeholder: 'instagram.com/yourstudio' })}`
     : `
       ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
@@ -68,16 +69,17 @@ function roleForm(app, role) {
     <form novalidate>
       <div class="ob-step" data-step="1">
         <p class="ob-eye">${photo ? 'Photographer' : 'Client or host'}</p>
-        <h1 class="ob-h">${photo ? 'About your studio' : 'About your event'}</h1>
-        <p class="ob-sub">${photo ? 'This shows on your galleries. You can change it later in Settings.' : 'So your photographer and your photos find you.'}</p>
-        ${details}
+        <h1 class="ob-h">Create your login</h1>
+        <p class="ob-sub">${photo ? 'Free to start. You can add your team later.' : 'You’ll use this to come back to your photos any time.'}</p>
+        ${googleSlot()}
+        ${field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' })}
+        ${field('Password (8+ characters)' , 'password', { type: 'password', required: true, attrs: 'autocomplete="new-password" minlength="8"' })}
       </div>
       <div class="ob-step" data-step="2" hidden>
         <p class="ob-eye">Last step</p>
-        <h1 class="ob-h">Create your login</h1>
-        <p class="ob-sub">${photo ? 'Free to start. You can add your team later.' : 'You’ll use this to come back to your photos any time.'}</p>
-        ${field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' })}
-        ${field('Password (8+ characters)', 'password', { type: 'password', required: true, attrs: 'autocomplete="new-password" minlength="8"' })}
+        <h1 class="ob-h">${photo ? 'About your studio' : 'About your event'}</h1>
+        <p class="ob-sub">${photo ? 'This shows on your galleries. You can change it later in Settings.' : 'So your photographer and your photos find you.'}</p>
+        ${details}
       </div>
       <input type="hidden" name="role" value="${role}" />
       <p class="form-error" role="alert"></p>
@@ -85,13 +87,31 @@ function roleForm(app, role) {
     </form>`);
   const f = app.querySelector('form'), err = f.querySelector('.form-error'), btn = f.querySelector('[type=submit]');
   const steps = [...f.querySelectorAll('.ob-step')];
-  let at = 0;
+  let at = 0, googleMounted = false;
+  const useGoogle = () => {
+    const identity = pendingGoogle();
+    if (!identity) return;
+    if (!f.name.value) f.name.value = identity.name;
+    f.email.value = identity.email;
+    f.email.readOnly = true;
+    f.password.required = false;
+    f.password.closest('.field').hidden = true;
+    f.querySelector('[data-google]').textContent = `Continue as ${identity.email} with Google. No password needed.`;
+  };
+  useGoogle();
   const show = (i) => {
     at = i;
     steps.forEach((s, k) => { s.hidden = k !== i; });
     steps[i].classList.remove('in'); void steps[i].offsetWidth; steps[i].classList.add('in');
     app.querySelector('.ob-dots').outerHTML = dots(i + 2, 3);
     btn.textContent = i ? (photo ? 'Create my studio' : 'Create my account') : 'Continue';
+    if (!i && !googleMounted && !pendingGoogle()) {
+      googleMounted = true;
+      mountGoogle(app, {
+        onLogin: async (r) => { await loadSession(); go(r.role === 'client' ? '/couple' : '/studio', { replace: true }); },
+        onNew: () => { useGoogle(); show(1); },
+      });
+    }
     err.textContent = '';
     steps[i].querySelector('input')?.focus({ preventScroll: true });
   };
@@ -101,11 +121,14 @@ function roleForm(app, role) {
     err.textContent = '';
     const bad = [...steps[at].querySelectorAll('[required]')].find((x) => !x.value.trim());
     if (bad) { err.textContent = `Please fill in “${bad.closest('.field').querySelector('span').textContent}”`; bad.focus(); return; }
+    if (!pendingGoogle() && f.password.closest('.field').hidden) { err.textContent = 'Google sign-in expired. Please reload and sign in again.'; return; }
+    if (!pendingGoogle() && !f.email.validity.valid) { if (at) show(0); err.textContent = 'Please enter a valid email'; f.email.focus(); return; }
+    if (!pendingGoogle() && f.password.value.length < 8) { err.textContent = 'Password must be at least 8 characters'; return; }
     if (at === 0) return show(1);
-    if (f.password.value.length < 8) { err.textContent = 'Password must be at least 8 characters'; return; }
     btn.disabled = true; btn.textContent = 'Setting up…';
     try {
-      await api('/signup', { method: 'POST', body: Object.fromEntries(new FormData(f)) });
+      await api('/signup', { method: 'POST', body: { ...Object.fromEntries(new FormData(f)), ...(pendingGoogle() ? { credential: pendingGoogle().credential } : {}) } });
+      clearGoogle();
       await loadSession();
       const w = welcome(f.name.value.trim());
       await w.shown;
@@ -117,7 +140,7 @@ function roleForm(app, role) {
       if (/already exists/.test(ex.message)) err.innerHTML = `${esc(ex.message.replace(' Please log in.', ''))} <a href="/login" data-link>Log in</a>`;
     }
   });
-  show(0);
+  show(pendingGoogle() ? 1 : 0);
 }
 
 // Turns a code, a /g/ link or a gallery link into an address inside the app.
@@ -132,16 +155,15 @@ function placeFor(v) {
 // Client/host: name, email and the host access key. Guest: name and the guest access key.
 // The server only accepts a host key here as a host and a guest key as a guest.
 function keyForm(app, role) {
+  if (!session.user) return loginPage(app, { galleryRole: role, create: true });
   const host = role === 'client';
   frame(app, `
-    ${dots(2, 2)}
+    ${dots(3, 3)}
     <button type="button" class="ob-back" data-back aria-label="Back">←</button>
     <p class="ob-eye">${host ? 'Client or host' : 'Guest'}</p>
     <h1 class="ob-h">${host ? 'Open your gallery' : 'See the photos'}</h1>
-    <p class="ob-sub">Enter the ${host ? 'host' : 'guest'} access key your photographer gave you.</p>
+    <p class="ob-sub">Signed in as ${esc(session.user.email)}. Enter the ${host ? 'host' : 'guest'} access key your photographer gave you.</p>
     <form novalidate>
-      ${field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' })}
-      ${host ? field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' }) : ''}
       ${field(host ? 'Host access key' : 'Guest access key', 'key', { required: true, placeholder: 'e.g. 7KQ2-M9XA-4HPD', attrs: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}
       <p class="form-error" role="alert"></p>
       <button class="btn dark lg full" type="submit">${host ? 'Open my gallery' : 'Open the photos'}</button>
@@ -155,7 +177,7 @@ function keyForm(app, role) {
     if (bad) { err.textContent = `Please fill in “${bad.closest('.field').querySelector('span').textContent}”`; bad.focus(); return; }
     btn.disabled = true;
     try {
-      const r = await api('/enter', { method: 'POST', body: { role, name: f.name.value, email: f.email?.value || '', key: f.key.value } });
+      const r = await api('/enter', { method: 'POST', body: { role, key: f.key.value } });
       go(r.dest, { replace: true });
     } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
   });

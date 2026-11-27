@@ -4,16 +4,21 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite build && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port ${PORT:-8787}",
+    "dev": "vite build --outDir .draft-dist && wrangler d1 migrations apply DB --local && wrangler dev --ip 0.0.0.0 --port ${PORT:-8787}",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.js",
+    "check:release": "node scripts/release-policy.mjs",
+    "test:release": "node tests/release.mjs"
   },
   "devDependencies": {
+    "playwright": "1.65.1",
     "vite": "^7.1.0",
     "wrangler": "^4.166.0"
   },
   "dependencies": {
     "@vladmandic/face-api": "^1.7.15",
+    "heic-to": "^1.6.7",
     "qrcode": "^1.5.4"
   }
 }

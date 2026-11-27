@@ -6,7 +6,7 @@ import { gridHtml, lightbox, downloadAll } from '../gallery.js';
 import { frameHtml, wireFrame } from '../frame.js';
 import { clientWaiting } from './onboarding.js';
 
-const TABS = [['', 'Our wedding'], ['photos', 'Photos'], ['payments', 'Payments']];
+const TABS = [['', 'Overview'], ['photos', 'Photos'], ['payments', 'Payments']];
 const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
 let app, parts;
 
@@ -17,7 +17,7 @@ export async function couplePage(root, p) {
   let d;
   try { d = await api('/client'); }
   catch (ex) {
-    if (ex.status === 401) return go('/login', { replace: true });
+    if (ex.status === 401) { session.user = null; session.studio = null; return go('/login', { replace: true }); }
     app.innerHTML = `<main class="center-page"><h1 class="display">No wedding yet</h1><p class="muted">${esc(ex.message)}</p><button class="btn ghost" data-out>Log out</button></main>`;
     app.querySelector('[data-out]').onclick = logout;
     return;
@@ -65,11 +65,11 @@ async function homeTab(el, d) {
   el.innerHTML = `
   <div class="cols">
     <section>
-      <h2 class="h2">Your functions</h2>
+      <h2 class="h2">Event schedule</h2>
       ${d.events.length ? `<ul class="rows big">${d.events.map((e) => `
         <li class="row"><span class="date-box">${e.date ? `<b>${new Date(e.date + 'T00:00').getDate()}</b>${fmtDate(e.date).split(' ')[1]}` : '<b>–</b>'}</span>
-        <span class="grow"><b>${esc(e.name)}</b><small>${esc([fmtDate(e.date, true), fmtTime(e.time), e.venue].filter(Boolean).join(' · ') || 'Details coming soon')}</small></span></li>`).join('')}</ul>`
-        : '<p class="muted">Your photographer will add the schedule soon.</p>'}
+        <span class="grow"><b>${esc(e.name)}</b>${e.date || e.time || e.venue ? `<small>${esc([fmtDate(e.date, true), fmtTime(e.time), e.venue].filter(Boolean).join(' · '))}</small>` : ''}</span></li>`).join('')}</ul>`
+        : '<p class="muted">Your photographer has not added a schedule yet.</p>'}
     </section>
     <section>
       <h2 class="h2">At a glance</h2>
@@ -99,7 +99,7 @@ function photosTab(el, d) {
   const count = () => d.photos.filter((p) => p.picked).length;
   el.innerHTML = `
   <div class="head-row"><div><h2 class="h2">Your photos</h2>
-    <p class="muted">${locked ? `You sent ${count()} favourites to ${esc(d.studio.name)} on ${fmtDate(w.picks_submitted_at.slice(0, 10))}. They are making your album.` : 'Tap the heart on the photos you want in your album, then send your picks.'}</p></div>
+    <p class="muted">${locked ? `You sent ${count()} favourites to ${esc(d.studio.name)} on ${fmtDate(w.picks_submitted_at.slice(0, 10))}. Your selection is saved.` : 'Tap the heart on the photos you want in your album, then send your picks.'}</p></div>
     <div class="btns">${w.gallery_on && d.photos.length ? `<a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open your gallery</a>` : ''}${d.photos.length ? '<button class="btn sm ghost" data-dlall>Download all</button>' : ''}${locked ? '' : `<button class="btn dark" data-submit ${count() ? '' : 'disabled'}>Send <span class="pc">${count()}</span> picks</button>`}</div></div>
   <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button><button class="chip-btn" data-f="picked">Favourites <span class="pc">${count()}</span></button>
     ${d.events.filter((e) => d.photos.some((p) => p.event_id === e.id)).map((e) => `<button class="chip-btn" data-f="${e.id}">${esc(e.name)}</button>`).join('')}</div>
@@ -141,7 +141,7 @@ function photosTab(el, d) {
   el.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.f; el.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
   el.querySelector('[data-submit]')?.addEventListener('click', async () => {
     if (!(await confirmBox(`Send your ${count()} favourites to ${d.studio.name}? After this they start on your album and you can't change picks.`, 'Send picks'))) return;
-    try { await api('/client/picks/submit', { method: 'POST' }); toast('Picks sent. Your album is on its way!'); refresh(); }
+    try { await api('/client/picks/submit', { method: 'POST' }); toast('Favourites sent.'); refresh(); }
     catch (ex) { toast(ex.message, 'bad'); }
   });
   el.querySelector('[data-dlall]')?.addEventListener('click', (e) => {

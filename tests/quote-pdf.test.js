@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { quotationDefaults, applyPDFTemplate } from '../src/app/quote-controls.js';
+import { enablePDFEditing, syncPDFLayout } from '../src/app/quote-pdf.js';
+import { readLayerText, writeLayerText } from '../src/app/quote-templates.js';
+import { referenceQuoteHtml } from '../src/app/quote-document.js';
+import { cleanQuote } from '../worker/index.js';
+for(const key of ['white','burgundy'])test(`PDF ${key}: all elements editable, live fields, persisted geometry and intentional deletions`,()=>{
+  const d=quotationDefaults({name:'Studio'});d.client='Existing couple';d.items[0].rate=100000;
+  d.events=[{name:'Wedding',date:'2027-02-20',photo:2}];applyPDFTemplate(d,key);
+  assert(d.layers.some(l=>l.type==='shape'));assert(d.layers.some(l=>l.type==='photo'));assert(d.layers.some(l=>l.binding==='title'));
+  const title=d.layers.find(l=>l.binding==='title'),photo=d.layers.find(l=>l.id==='p-cover-photo');
+  title.x=22;title.w=60;title.font='italiana';delete title.font_role;writeLayerText(title,d,'Edited headline');
+  photo.x=12;photo.w=74;photo.zoom=140;
+  const event=d.layers.find(l=>l.binding==='event-name:0');writeLayerText(event,d,'Sangeet');assert.equal(d.events[0].name,'Sangeet');
+  d.events[0].name='Haldi';assert.equal(readLayerText(event,d),'Haldi');
+  const item=d.layers.find(l=>l.binding==='item-price:0');d.items[0].rate=175000;assert.match(readLayerText(item,d),/1,75,000/);
+  const heading=d.layers.find(l=>l.binding==='heading:events');writeLayerText(heading,d,'Your celebrations');assert.equal(d.headings.events,'Your celebrations');
+  const removed=d.layers.find(l=>l.id==='p-cover-shade');d.layers=d.layers.filter(l=>l!==removed);
+  const saved=cleanQuote(d);assert.equal(saved.layers.length,d.layers.length);assert.equal(saved.canvas_template,'pdf-'+key);
+  syncPDFLayout(saved);assert(!saved.layers.some(l=>l.id===removed.id));
+  assert.equal(saved.layers.find(l=>l.id===title.id).x,22);assert.equal(saved.layers.find(l=>l.id===title.id).font,'italiana');assert.equal(saved.layers.find(l=>l.id===photo.id).zoom,140);
+  const html=referenceQuoteHtml(saved,{});assert(html.includes('Edited headline'));assert(html.includes('data-layer="p-cover-photo"'));assert(!html.includes('q-cover-image'));
+  const old=saved.layers.length;saved.events.push({name:'Reception'});saved.deliverables.push({title:'Album',description:'Fine art'});saved.items.push({name:'Film',qty:1,rate:50000});syncPDFLayout(saved);
+  assert(saved.layers.length>old);assert.equal(readLayerText(saved.layers.find(l=>l.binding==='event-name:1'),saved),'Reception');
+  const unique=new Set(saved.layers.map(l=>l.id));assert.equal(unique.size,saved.layers.length);const count=saved.layers.length;syncPDFLayout(saved);assert.equal(saved.layers.length,count);
+  const custom={id:'custom-12345678-1234-1234-1234-123456789abc',title:'Albums',body:'Two albums'};saved.custom_sections.push(custom);saved.sections.push(custom.id);syncPDFLayout(saved);assert(cleanQuote(saved).layers.some(l=>l.page===custom.id));
+});
+test('upgrade preserves saved details, original photo choices, custom pages and added layers',()=>{
+  const d=quotationDefaults();d.client='Existing';d.photos=['/demo/wedding-henna.jpg',''];d.custom_sections=[{id:'custom-existing',title:'Albums',body:'Two albums'}];d.sections.push('custom-existing');
+  d.layers=[{id:'l-original',page:'cover',type:'text',text:'Keep me',x:10,y:10,w:20,h:10}];
+  enablePDFEditing(d);assert.equal(d.photos[0],'/demo/wedding-henna.jpg');assert.equal(d.photos[1],'');assert(d.layers.some(l=>l.id==='l-original'));assert.equal(d.custom_sections[0].body,'Two albums');
+});

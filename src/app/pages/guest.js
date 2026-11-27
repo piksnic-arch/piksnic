@@ -4,8 +4,10 @@ import { gridHtml, lightbox, downloadAll } from '../gallery.js';
 import { wmFrom, wmTag, wmDownloads } from '../watermark.js';
 import { go } from '../main.js';
 
-let stream = null;
+let stream = null, leaveSelfie = () => {};
 const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
+export function cleanupGuestCamera() { leaveSelfie(); stopCamera(); }
+window.addEventListener('pagehide', cleanupGuestCamera);
 
 export async function guestPage(app, code) {
   document.body.className = 'gal gal-ivory guest-gal';
@@ -19,10 +21,10 @@ export async function guestPage(app, code) {
     return;
   }
   const header = `<header class="gg-hero ${w.has_cover ? '' : 'plain'}">${w.has_cover ? `<img src="/api/g/${code}/cover" alt="" />` : ''}<div class="gg-shade"></div>
-    <div class="gg-text"><p class="gg-eyebrow">${esc(w.studio)}</p><h1>${esc(w.couple)}</h1><p class="gg-date">${fmtRange(w.start_date, w.end_date)}${w.city ? ' · ' + esc(w.city) : ''}</p></div></header>`;
+    <div class="gg-text"><p class="gg-eyebrow">${esc(w.studio)}</p><h1>${esc(w.couple)}</h1>${w.start_date || w.city ? `<p class="gg-date">${esc([w.start_date ? fmtRange(w.start_date, w.end_date) : '', w.city].filter(Boolean).join(' · '))}</p>` : ''}</div></header>`;
 
   const intro = () => {
-    stopCamera();
+    cleanupGuestCamera();
     if (!w.guest_search) {
       app.innerHTML = `${header}<main class="guest"><section class="g-card"><h2>Photo search is paused</h2><p class="muted">The studio has turned off photo search for now. Please check back later.</p></section></main>`;
       return;
@@ -33,11 +35,11 @@ export async function guestPage(app, code) {
         <p class="muted">Take a quick selfie. We'll show you only the photos you appear in, out of ${w.photo_count.toLocaleString('en-IN')}.</p>
         <form class="g-form">
           <label class="field"><span>Your name (optional)</span><input name="name" autocomplete="name" /></label>
-          <label class="field"><span>Mobile (optional, so the couple can send you more)</span><input name="phone" type="tel" autocomplete="tel" /></label>
+          <label class="field"><span>Mobile (optional)</span><input name="phone" type="tel" autocomplete="tel" /></label>
           <label class="wm-inv"><input type="checkbox" name="consent" required /> I agree that a face code from my selfie is used to find my photos in this gallery.</label>
           <button class="btn dark lg full" type="submit">Take a selfie</button>
         </form>
-        <p class="tiny muted">Your selfie stays on your phone. Only a face code is used to match photos, and only for this wedding. You can delete it any time.</p>
+        <p class="tiny muted">Your selfie stays on your phone. Only a face code is used to match photos, and only for this event. You can delete it any time.</p>
       </section></main>`;
     app.querySelector('form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -46,40 +48,86 @@ export async function guestPage(app, code) {
   };
 
   const selfie = (info, label) => {
+    cleanupGuestCamera();
+    let active = true, busy = false, starting = false, attempt = 0;
+    leaveSelfie = () => { active = false; attempt++; stopCamera(); };
     app.innerHTML = `${header}<main class="guest">
       <section class="g-card">
         <h2>${label === 'me' ? 'Look at the camera' : 'Add a family member'}</h2>
         <div class="cam"><video playsinline muted autoplay></video><div class="cam-ring"></div></div>
-        <p class="cam-msg muted">Starting camera…</p>
+        <p class="cam-msg muted" role="status" aria-live="polite">Starting camera…</p>
         <div class="btns col">
-          <button class="btn dark lg full" data-snap disabled>Capture</button>
-          <label class="btn ghost full">Upload a photo instead<input type="file" accept="image/*" capture="user" hidden /></label>
+          <button class="btn dark lg full" data-snap disabled>Capture and find my photos</button>
+          <button class="btn ghost full" data-camera>Retry camera</button>
+          <label class="btn ghost full" tabindex="0" role="button">Upload a photo instead<input type="file" accept="image/*,.heic,.heif" hidden /></label>
+          ${window.top !== window.self ? `<a class="btn ghost full" href="${esc(location.href)}" target="_blank" rel="noopener">Open in browser for camera access</a>` : ''}
           <button class="link" data-back>Back</button>
         </div>
       </section></main>`;
     const video = app.querySelector('video'), msg = app.querySelector('.cam-msg'), snap = app.querySelector('[data-snap]');
-    import('../faces.js').then((m) => m.loadFaces()).catch(() => {}); // warm up while the camera starts
-    (async () => {
+    const retry = app.querySelector('[data-camera]'), input = app.querySelector('input[type=file]');
+    const cameraBox = app.querySelector('.cam');
+    const canCapture = () => !!stream && video.readyState >= 2 && video.videoWidth > 0;
+    const controls = () => { snap.disabled = busy || !canCapture(); retry.disabled = busy || starting; input.disabled = busy; };
+    const startCamera = async () => {
+      if (starting || busy || !active) return;
+      starting = true; stopCamera(); const mine = ++attempt;
+      msg.textContent = 'Allow camera access when your browser asks. You can also upload a photo below.';
+      controls();
+      let timer;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 } }, audio: false });
-        video.srcObject = stream; msg.textContent = 'Keep your face inside the circle, in good light.'; snap.disabled = false;
-      } catch { msg.textContent = 'Camera not available. Upload a clear photo of your face instead.'; app.querySelector('.cam').hidden = true; }
-    })();
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs a secure browser page. Open this link in Safari or Chrome, or upload a photo below.');
+        const policy = document.permissionsPolicy || document.featurePolicy;
+        if (policy?.allowsFeature && !policy.allowsFeature('camera')) throw new Error('Camera is blocked inside this preview or app. Open the link in your browser, or upload a photo below.');
+        const pending = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 } }, audio: false });
+        pending.then(s => { if (!active || mine !== attempt) s.getTracks().forEach(t => t.stop()); }).catch(() => {});
+        const acquired = await Promise.race([pending, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Camera permission is still waiting. Allow it in your browser, retry, or upload a photo below.')), 15000); })]);
+        clearTimeout(timer);
+        if (!active || mine !== attempt) { acquired.getTracks().forEach(t => t.stop()); return; }
+        stream = acquired; video.srcObject = acquired; cameraBox.hidden = false;
+        await video.play();
+        if (video.readyState < 2) await new Promise((resolve, reject) => {
+          const ready = () => { clearTimeout(wait); video.removeEventListener('loadeddata', ready); resolve(); };
+          const wait = setTimeout(() => { video.removeEventListener('loadeddata', ready); reject(new Error('Camera did not provide an image. Retry camera or upload a photo.')); }, 8000);
+          video.addEventListener('loadeddata', ready, { once: true });
+        });
+        if (!active || mine !== attempt) return;
+        msg.textContent = 'Keep your face inside the circle, in good light. Then tap Capture and find my photos.';
+      } catch (ex) {
+        if (!active || mine !== attempt) return;
+        attempt++; stopCamera(); cameraBox.hidden = true;
+        const messages = { NotAllowedError: 'Camera access was denied. Allow Camera in your browser’s site settings and retry, or upload a photo below.', NotFoundError: 'No camera was found. Upload a clear photo of your face below.', NotReadableError: 'Your camera is busy in another app. Close that app and retry, or upload a photo below.' };
+        msg.textContent = messages[ex.name] || ex.message;
+      } finally { clearTimeout(timer); if (active) { starting = false; controls(); } }
+    };
     const run = async (source) => {
-      msg.textContent = 'Looking for you in the photos…'; snap.disabled = true;
+      if (busy || !active) return;
+      busy = true; controls();
+      msg.textContent = 'Reading your face… The first search may take a moment while face recognition loads.';
       try {
+        // Freeze the captured frame; never analyse a moving video after navigation.
+        if (source === video) {
+          if (!canCapture()) throw new Error('The camera is not ready. Retry camera or upload a photo.');
+          const frame = document.createElement('canvas'); frame.width = video.videoWidth; frame.height = video.videoHeight;
+          frame.getContext('2d').drawImage(video, 0, 0); source = frame;
+        }
         const { selfieDescriptor } = await import('../faces.js');
         const descriptor = await selfieDescriptor(source);
-        if (!descriptor) { msg.textContent = "We couldn't see a face clearly. Try again facing the light."; snap.disabled = false; return; }
-        stopCamera();
-        const r = await api(`/g/${code}/search`, { method: 'POST', body: { descriptor, label, name: info?.name, phone: info?.phone, consent: true } });
-        searched = true;
-        results(r);
-      } catch (ex) { msg.textContent = ex.message; snap.disabled = false; }
+        if (!active) return;
+        if (!descriptor) { msg.textContent = "We couldn't see a face clearly. Face the light, move closer and try again, or upload a clear portrait."; return; }
+        msg.textContent = 'Finding matching photos in this gallery…';
+        const r = await api(`/g/${code}/search`, { method: 'POST', body: { descriptor, label, replace: label === 'me', name: info?.name, phone: info?.phone, consent: true } });
+        if (!active) return;
+        cleanupGuestCamera(); searched = true; results(r);
+      } catch (ex) { if (active) msg.textContent = ex.message; }
+      finally { if (active) { busy = false; controls(); input.value = ''; } }
     };
     snap.addEventListener('click', () => run(video));
-    app.querySelector('input[type=file]').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) run(f); });
-    app.querySelector('[data-back]').addEventListener('click', () => (searched ? load() : intro()));
+    retry.addEventListener('click', startCamera);
+    input.addEventListener('change', (e) => { const f = e.target.files[0]; if (f) run(f); });
+    input.parentElement.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!busy) input.click(); } });
+    app.querySelector('[data-back]').addEventListener('click', () => { cleanupGuestCamera(); searched ? load() : intro(); });
+    startCamera();
   };
 
   const results = (r) => {
@@ -91,10 +139,10 @@ export async function guestPage(app, code) {
     app.innerHTML = `${header}<main class="guest wide">
       <section class="g-results">
         <div class="head-row"><div><h2 class="display">${r.photos.length ? `We found ${r.photos.length} photo${r.photos.length === 1 ? '' : 's'} of you` : 'No photos of you yet'}</h2>
-          <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'The studio may still be uploading. Come back to this page later: we keep looking.'}</p></div>
+          <p class="muted">${r.people > 1 ? `Showing photos of ${r.people} people. ` : ''}${r.photos.length ? 'Tap a photo to see it large.' : 'Check back after the studio adds more photos.'}</p></div>
           <div class="btns">${r.photos.length && w.guest_download ? '<button class="btn dark" data-all>Download all</button>' : ''}<button class="btn ghost" data-add>+ Add family member</button><a class="btn wa" target="_blank" rel="noopener" href="${share}">Share with family</a></div></div>
         <div id="grid">${gridHtml(r.photos, src, (p) => `${wmTag(wm)}${w.guest_download ? `<a class="ph-dl" href="${dl(p)}" download aria-label="Download">↓</a>` : ''}${p.event_name ? `<span class="ph-info">${esc(p.event_name)}</span>` : ''}`)}</div>
-        <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>See the full wedding gallery</a> · ` : ''}<button class="link" data-reset>Take a new selfie</button> · <button class="link" data-forget>Delete my selfie</button></p>
+        <p class="small">${w.gallery_link ? `<a class="link" href="/p/${w.gallery_link}" data-link>View the gallery</a> · ` : ''}<button class="link" data-reset>Take a new selfie</button> · <button class="link" data-forget>Delete my face code</button></p>
       </section></main>`;
     app.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => {
       lightbox(r.photos, +img.dataset.open, src, (p) => (w.guest_download ? `<a class="btn sm ghost light" href="${dl(p)}" download data-one>Download</a>` : ''), wm);
@@ -116,8 +164,8 @@ export async function guestPage(app, code) {
     app.querySelector('[data-add]').addEventListener('click', () => selfie(null, 'family'));
     app.querySelector('[data-reset]').addEventListener('click', () => intro());
     app.querySelector('[data-forget]').addEventListener('click', async () => {
-      if (!confirm('Delete your selfie and the photos found for you? You can take a new one later.')) return;
-      try { await api(`/g/${code}/me`, { method: 'DELETE' }); searched = false; toast('Your selfie has been deleted.'); intro(); }
+      if (!confirm('Delete your face codes and search results? Gallery photos will not be deleted. You can search again with a new selfie.')) return;
+      try { await api(`/g/${code}/me`, { method: 'DELETE' }); searched = false; toast('Your face codes and search results have been deleted.'); intro(); }
       catch (ex) { toast(ex.message, 'bad'); }
     });
   };

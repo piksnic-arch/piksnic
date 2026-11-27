@@ -1,0 +1,38 @@
+/* Reference-inspired compositions use editable content and the studio's chosen photos. */
+.portfolio-paper .portfolio-hero h2{overflow-wrap:normal;word-break:normal;hyphens:auto}
+.portfolio-template-thumb .portfolio-hero h2{font-size:clamp(28px,4vw,48px)}
+.portfolio-template-thumb .portfolio-truth .portfolio-hero h2{max-width:8ch}
+.portfolio-template-thumb .portfolio-north .portfolio-hero h2{font-size:clamp(25px,3.2vw,40px)}
+.portfolio-truth{background:#dfded7;color:#232320;padding:0}
+.portfolio-truth header{padding:22px 5%;background:#222;color:#eee}
+.portfolio-truth .portfolio-hero{min-height:340px;padding:5%;background:#222 var(--portfolio-cover) center 35%/cover no-repeat;color:#f3f0e8;position:relative}
+.portfolio-truth .portfolio-hero:before,.portfolio-adventure .portfolio-hero:before,.portfolio-wedding .portfolio-hero:before{content:'';position:absolute;inset:0;background:#0005}
+.portfolio-truth .portfolio-hero>* ,.portfolio-adventure .portfolio-hero>*,.portfolio-wedding .portfolio-hero>*{position:relative}
+.portfolio-truth .portfolio-hero h2{font-family:Georgia,serif!important;font-size:clamp(52px,8vw,110px);line-height:.82;max-width:5ch;font-weight:400}
+.portfolio-truth .portfolio-gallery,.portfolio-truth .portfolio-about{padding:4%}
+.portfolio-truth .portfolio-gallery>h2{text-align:left;text-transform:uppercase}
+.portfolio-truth .portfolio-images{grid-template-columns:2fr 1fr;gap:4px}
+.portfolio-truth .portfolio-images img:first-child{grid-column:auto;grid-row:span 2;height:100%;min-height:300px}
+.portfolio-truth .portfolio-images img{filter:grayscale(1);height:148px}
+.portfolio-adventure{font-family:Arial,sans-serif;padding:0}
+.portfolio-adventure header,.portfolio-adventure .portfolio-gallery,.portfolio-adventure .portfolio-about{padding:20px 5%}
+.portfolio-adventure .portfolio-hero{background:linear-gradient(90deg,#d9ddd9bd,#87999822),var(--portfolio-cover) center/cover;min-height:340px;text-align:left;padding:9% 8%;position:relative;color:#fff}
+.portfolio-adventure .portfolio-hero h2{font-family:Arial,sans-serif!important;max-width:10ch;font-weight:900;line-height:.95;text-transform:uppercase}
+.portfolio-adventure .portfolio-gallery>h2{text-align:left;font:700 17px Arial,sans-serif;text-transform:uppercase;border-bottom:3px solid #e1b400;padding-bottom:8px}
+.portfolio-adventure .portfolio-images{grid-template-columns:repeat(3,1fr);gap:6px}.portfolio-adventure .portfolio-images img{height:200px}
+.portfolio-filmstrip{padding:4%;background:#462b29;color:#42352f}
+.portfolio-filmstrip header,.portfolio-filmstrip .portfolio-hero,.portfolio-filmstrip .portfolio-gallery,.portfolio-filmstrip .portfolio-about{background:#e7e4d8;padding:5%;border:0;border-radius:12px;margin-bottom:18px}
+.portfolio-filmstrip .portfolio-hero{text-align:left;min-height:220px;background:#e7e4d8 var(--portfolio-cover) right center/44% auto no-repeat}
+.portfolio-filmstrip .portfolio-hero h2{font-family:Georgia,serif!important;font-style:italic;font-weight:400;max-width:55%}
+.portfolio-filmstrip .portfolio-images{grid-template-columns:repeat(3,1fr);gap:5px}.portfolio-filmstrip .portfolio-images img{height:230px}
+.portfolio-north{padding:0;background:#43322e;color:#f1ebe4}.portfolio-north header{padding:18px 5%;background:#e7e1dc;color:#40332d}
+.portfolio-north .portfolio-hero{border:0;background:linear-gradient(90deg,transparent 49.5%,#e7e1dc 50%),var(--portfolio-cover) left center/50% 100% no-repeat;min-height:330px;padding:7% 5% 7% 55%;color:#40332d;text-align:left}
+.portfolio-north .portfolio-hero h2{font-weight:400;line-height:.9;text-transform:uppercase}
+.portfolio-north .portfolio-gallery{padding:3% 0}.portfolio-north .portfolio-gallery>h2{font-weight:400;text-transform:uppercase}.portfolio-north .portfolio-images{grid-template-columns:repeat(3,1fr);gap:2px}.portfolio-north .portfolio-images img{height:270px}
+.portfolio-portrait .portfolio-hero{padding:20% 3%;border-bottom:1px solid currentColor}.portfolio-portrait .portfolio-hero h2{font-size:30px;font-weight:400;letter-spacing:.05em}.portfolio-portrait .portfolio-images img{filter:grayscale(1)}
+.portfolio-stories .portfolio-hero{text-align:left;padding:12% 3%}.portfolio-stories .portfolio-gallery>h2{text-align:left;font-family:Arial,sans-serif;font-weight:800;letter-spacing:.05em}
+.portfolio-floral .portfolio-hero{min-height:300px;background:var(--portfolio-cover) center/cover;color:white;display:flex;align-items:center;justify-content:center;flex-direction:column;text-shadow:0 2px 8px #0008}.portfolio-floral .portfolio-images{grid-template-columns:repeat(3,1fr);gap:3px}
+.portfolio-wedding .portfolio-hero{min-height:350px;background:var(--portfolio-cover) center/cover;position:relative;color:white;display:flex;justify-content:center;align-items:center;flex-direction:column}.portfolio-wedding .portfolio-images{grid-template-columns:repeat(3,1fr)}
+.portfolio-evora{background:#f0ece3}.portfolio-evora .portfolio-hero{min-height:300px;background:linear-gradient(#0003,#0003),var(--portfolio-cover) center/cover;color:#fff}.portfolio-evora .portfolio-gallery>h2{text-transform:uppercase;letter-spacing:.1em}.portfolio-evora .portfolio-images img:first-child{filter:grayscale(1)}
+.portfolio-masonry .portfolio-hero h2{font-style:italic;font-weight:400}.portfolio-masonry .portfolio-images{columns:3;column-gap:8px}.portfolio-masonry .portfolio-images img{width:100%;height:auto;display:block;margin-bottom:8px}
+@media(max-width:600px){.portfolio-adventure .portfolio-images,.portfolio-wedding .portfolio-images{grid-template-columns:repeat(2,1fr)}.portfolio-north .portfolio-hero{min-height:220px}.portfolio-masonry .portfolio-images{columns:2}.portfolio-truth .portfolio-hero{min-height:240px}}

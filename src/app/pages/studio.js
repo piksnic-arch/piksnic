@@ -2,8 +2,12 @@
 // portraits, events…; each has overview, photos, gallery, tasks, guests; client picks and editing), Storage, Team, Settings.
 // Internally a project is still a "wedding" row and lives under /studio/weddings.
 import QRCode from 'qrcode';
+import { photographerPackage } from '../packages.js';
+import { videoTab } from '../videos.js';
+import { holdUpdates } from '../updates.js';
+
 import {
-  api, esc, rupees, fmtDate, fmtRange, fmtTime, today, daysFromToday, initials, toast, modal, confirmBox,
+  api, esc, fmtDate, fmtRange, fmtTime, today, daysFromToday, initials, toast, modal, confirmBox,
   copyText, waLink, field, statusLabel, parseDate,
 } from '../ui.js';
 import { go, logout, session, loadSession } from '../main.js';
@@ -13,7 +17,7 @@ import { wmFrom, wmTag, WM_POS, posXY, cleanLogo } from '../watermark.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
 
 const NAV = [
-  ['', 'Dashboard'], ['calendar', 'Calendar'], ['weddings', 'Projects'], ['storage', 'Storage'], ['team', 'Team'], ['settings', 'Settings'],
+  ['', 'Dashboard'], ['calendar', 'Calendar'], ['weddings', 'Projects'], ['my-studio', 'My Studio'], ['imports', 'Import'], ['storage', 'Storage'], ['team', 'Team'], ['settings', 'Settings'],
 ];
 const photoSrc = (p, kind) => `/api/photos/${p.id}/${kind}`;
 
@@ -27,7 +31,7 @@ function sideShell(section) {
     ${frameHtml({
       brand: studio, home: '/studio', active: section,
       items: NAV.map(([k, l]) => [`/studio${k ? '/' + k : ''}`, l, k]),
-      left: 'Shoots, galleries, picks<br>and photos, in one<br>calm place.',
+      left: '',
       right: `<span>© ${new Date().getFullYear()} ${esc(studio)}</span><span>${esc(session.user.name)} / <button data-act="logout">Log out</button></span>`,
     })}
     <main class="dash-main" id="view"></main>
@@ -42,26 +46,48 @@ export async function studioPage(root, p) {
   document.body.className = 'glass';
   if (!app.querySelector('.dash .fr-nav')) sideShell(section);
   else wireFrame(app);
-  setActive(app, section);
-  const view = app.querySelector('#view');
+  setActive(app, ['quotations', 'portfolio'].includes(section) ? 'my-studio' : section);
+  let view = app.querySelector('#view');
   const key = parts.join('/');
   if (view.dataset.key !== key) {
-    view.dataset.key = key; view.innerHTML = '<p class="muted pad">Loading…</p>';
-    // fade the card in only when you move to another page, not on every redraw inside it
-    view.classList.add('enter'); clearTimeout(view._t); view._t = setTimeout(() => view.classList.remove('enter'), 700);
+    const nextView = view.cloneNode(false);
+    view.replaceWith(nextView);
+    view = nextView;
+    view.dataset.key = key;
   }
+  // Fast responses should never flash a loading message. Slow requests still
+  // announce progress; detached routes cannot overwrite the current screen.
+  view.setAttribute('aria-busy', 'true');
+  const loading = setTimeout(() => {
+    if (view.isConnected && !view.hasChildNodes()) view.innerHTML = '<p class="muted pad" role="status">Loading…</p>';
+  }, 180);
+  const lazyView = async (modulePromise, name, ...args) => {
+    const module = await modulePromise;
+    if (view.isConnected) return module[name](view, ...args);
+  };
   try {
     if (section === '') await todayView(view);
     else if (section === 'calendar') await calendarView(view);
     else if (section === 'weddings' && parts[1]) await weddingView(view, +parts[1], parts[2] || 'overview');
     else if (section === 'weddings') await weddingsView(view);
+    else if (section === 'my-studio') await lazyView(import('./my-studio.js'), 'myStudioView');
+    else if (section === 'quotations') await lazyView(import('./quotations.js'), 'quotationsView', parts[1]);
+    else if (section === 'portfolio') await lazyView(import('./portfolio.js'), 'portfolioView');
+    else if (section === 'imports') await lazyView(import('./imports.js'), 'importsView');
     else if (section === 'storage') await storageView(view);
     else if (section === 'team') await teamView(view);
     else if (section === 'settings') await settingsView(view);
     else view.innerHTML = `<p class="pad">Page not found.</p>`;
   } catch (ex) {
-    if (ex.status === 401) return go('/login', { replace: true });
+    if (!view.isConnected) return;
+    if (ex.status === 401) {
+      session.user = null; session.studio = null;
+      return go('/login', { replace: true });
+    }
     view.innerHTML = `<div class="pad"><h2>Could not load this page</h2><p class="muted">${esc(ex.message)}</p><button class="btn dark" onclick="location.reload()">Try again</button></div>`;
+  } finally {
+    clearTimeout(loading);
+    view.removeAttribute('aria-busy');
   }
 }
 const refresh = () => studioPage(app, parts);
@@ -87,8 +113,8 @@ function newWedding(after = 'photos') {
     html: `<div class="grid2">
       ${field('Project name', 'couple', { required: true, placeholder: 'e.g. Ananya & Rohan, or Mehta family' })}
       ${kindSelect()}
-      ${field("Client's name", 'client_name', { placeholder: 'Ananya Sharma' })}
-      ${field('City', 'city', { placeholder: 'Udaipur' })}
+      ${field("Client's name", 'client_name', {})}
+      ${field('City', 'city', {})}
       ${field('First day', 'start_date', { type: 'date' })}
       ${field('Last day', 'end_date', { type: 'date' })}
     </div>`,
@@ -121,6 +147,7 @@ function editWedding(w) {
     </div>`,
     onSubmit: async (d) => {
       if (!d.couple?.trim()) throw new Error('Please give the project a name');
+      if (d.end_date && d.start_date && d.end_date < d.start_date) throw new Error('The last day is before the first day');
       await api('/weddings/' + w.id, { method: 'PATCH', body: d });
       toast('Saved');
       refresh();
@@ -284,6 +311,15 @@ async function calendarView(view) {
     view.innerHTML = `<div class="pad">
       <div class="head-row"><div><h1 class="display">Calendar</h1><p class="muted small">${monthCount} item${monthCount === 1 ? '' : 's'} in ${MONTH_NAMES[m]}</p></div>
         <div class="btns"><button class="btn dark" data-add>+ Add</button></div></div>
+      <section class="card reminder-card" aria-labelledby="whatsapp-reminders-title">
+        <div class="reminder-inner">
+        <div class="row"><img class="wa-logo" src="/whatsapp-logo.svg" alt="" width="36" height="36" draggable="false" /><h3 id="whatsapp-reminders-title" class="grow">WhatsApp Reminders</h3><span class="badge">Coming soon</span></div>
+        <div class="reminder-position"><button class="btn sm ghost reminder-handle" aria-label="Drag WhatsApp Reminders card, or use arrow keys to move it" title="Hold and drag anywhere">⠿ Drag to move</button><button class="btn sm ghost" data-reminder-home>Reset position</button><button class="btn sm ghost" data-reminder-reset>Reset size</button></div>
+        <p>Your personal assistant, right on WhatsApp.</p>
+        </div>
+        ${['n', 's', 'e', 'w', 'ne', 'nw', 'sw'].map((d) => `<span class="rz rz-${d}" data-rz="${d}" aria-hidden="true"></span>`).join('')}
+        <button class="reminder-resize" data-reminder-resize data-rz="se" aria-label="Resize WhatsApp Reminders card" title="Drag any edge or corner to resize"></button>
+      </section>
       <div class="cal-legend" role="group" aria-label="Show or hide">${Object.entries(KIND).map(([k, l]) => `<button class="lg-item ${hide.has(k) ? 'off' : ''}" data-kind="${k}" aria-pressed="${!hide.has(k)}"><b class="k-${k}"></b>${l}</button>`).join('')}</div>
       <div class="cal2">
         <section class="mcal">
@@ -313,6 +349,148 @@ async function calendarView(view) {
   const move = (y, m, sel) => { const d = new Date(y, m, 1); cal.y = d.getFullYear(); cal.m = d.getMonth(); if (sel) cal.sel = sel; draw(); };
   const wire = () => {
     const q = (s) => view.querySelectorAll(s);
+    const card = view.querySelector('.reminder-card'), pad = card.parentElement;
+    const positionKey = `piksnic-calendar-reminders-xy-${session.user.id}`;
+    if (getComputedStyle(pad).position === 'static') pad.style.position = 'relative';
+    const clamp = (x, y) => [
+      Math.round(Math.min(Math.max(0, x), Math.max(0, pad.clientWidth - card.offsetWidth))),
+      Math.round(Math.min(Math.max(0, y), Math.max(0, pad.clientHeight - card.offsetHeight))),
+    ];
+    // Free placement: the card floats over the page at x/y inside this page's panel.
+    const floatAt = (x, y) => {
+      if (!card.classList.contains('floating')) { card.style.width ||= card.offsetWidth + 'px'; card.classList.add('floating'); }
+      [x, y] = clamp(x, y);
+      card.style.left = x + 'px'; card.style.top = y + 'px';
+      return [x, y];
+    };
+    const savePos = (xy) => { try { localStorage.setItem(positionKey, JSON.stringify(xy ? { x: xy[0], y: xy[1] } : null)); } catch { /* moved for this visit */ } };
+    const goHome = () => { card.classList.remove('floating'); card.style.left = card.style.top = ''; let saved = null; try { saved = localStorage.getItem(`piksnic-calendar-reminders-size-${session.user.id}`); } catch { /* none */ } if (!saved) setDefaultSize(); };
+    try { const p = JSON.parse(localStorage.getItem(positionKey) || 'null'); if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) floatAt(p.x, p.y); } catch { /* default place */ }
+    view.querySelector('[data-reminder-home]').onclick = () => { goHome(); try { localStorage.removeItem(positionKey); } catch { /* ignore */ } toast('WhatsApp Reminders back in place'); };
+    const handle = view.querySelector('.reminder-handle');
+    let drag = null;
+    const endDrag = () => { drag = null; pad.classList.remove('reminder-dragging'); };
+    card.onpointerdown = (e) => {
+      if (!e.isPrimary || e.button !== 0 || (e.target.closest('button, a, input') && !e.target.closest('.reminder-handle'))) return;
+      const r = card.getBoundingClientRect(), pr = pad.getBoundingClientRect();
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: r.left - pr.left, y: r.top - pr.top, moving: false };
+      card.setPointerCapture(e.pointerId);
+    };
+    card.onpointermove = (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if (!drag.moving && Math.hypot(dx, dy) < 6) return;
+      e.preventDefault();
+      drag.moving = true;
+      pad.classList.add('reminder-dragging');
+      floatAt(drag.x + dx, drag.y + dy);
+    };
+    card.onpointerup = (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const moved = drag.moving;
+      endDrag();
+      if (card.hasPointerCapture(e.pointerId)) card.releasePointerCapture(e.pointerId);
+      if (moved) savePos(clamp(parseFloat(card.style.left), parseFloat(card.style.top)));
+    };
+    card.onpointercancel = card.onlostpointercapture = endDrag;
+    handle.onkeydown = (e) => {
+      const s = e.shiftKey ? 50 : 10, d = { ArrowRight: [s, 0], ArrowLeft: [-s, 0], ArrowDown: [0, s], ArrowUp: [0, -s] }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const r = card.getBoundingClientRect(), pr = pad.getBoundingClientRect();
+      savePos(floatAt(r.left - pr.left + d[0], r.top - pr.top + d[1]));
+    };
+    const onWinResize = () => { if (!document.body.contains(card)) return removeEventListener('resize', onWinResize); if (card.classList.contains('floating')) floatAt(parseFloat(card.style.left), parseFloat(card.style.top)); };
+    addEventListener('resize', onWinResize);
+    const sizeKey = `piksnic-calendar-reminders-size-${session.user.id}`;
+    const grip = view.querySelector('[data-reminder-resize]');
+    // Everything inside the card is laid out once at a base size, then scaled as one piece to fit the card,
+    // so text, logo, badge and buttons all grow and shrink together.
+    const inner = card.querySelector('.reminder-inner');
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(sizeKey) || 'null'); } catch { /* default size */ }
+    const padCs = getComputedStyle(pad);
+    const availW = pad.clientWidth - parseFloat(padCs.paddingLeft) - parseFloat(padCs.paddingRight);
+    const baseW = Math.round(saved?.bw > 0 ? saved.bw : Math.min(availW, 640));
+    inner.style.width = baseW + 'px';
+    const borderX = card.offsetWidth - card.clientWidth, borderY = card.offsetHeight - card.clientHeight;
+    let isDefault = true;
+    // Base height is read live: it can change once the web fonts finish loading.
+    const fitContent = () => {
+      const baseH = inner.offsetHeight;
+      if (isDefault) card.style.height = baseH + borderY + 'px';
+      const cw = card.clientWidth, ch = card.clientHeight;
+      if (!cw || !ch) return;
+      const s = Math.min(cw / baseW, ch / baseH);
+      const ox = (cw - baseW * s) / 2, oy = (ch - baseH * s) / 2;
+      inner.style.transform = `translate(${ox}px, ${oy}px) scale(${s})`;
+      card.style.setProperty('--reminder-scale', s.toFixed(3));
+    };
+    // After a size change, a moved card is pulled back inside the page if it now sticks out.
+    const keepInside = () => { if (card.classList.contains('floating')) savePos(floatAt(parseFloat(card.style.left), parseFloat(card.style.top))); };
+    function setDefaultSize() { isDefault = true; card.style.width = baseW + borderX + 'px'; fitContent(); }
+    const applySize = (s) => { if (!s) return setDefaultSize(); isDefault = false; card.style.width = s.w + 'px'; card.style.height = s.h + 'px'; fitContent(); };
+    const storeSize = () => {
+      isDefault = false; try { localStorage.setItem(sizeKey, JSON.stringify({ w: Math.round(card.offsetWidth), h: Math.round(card.offsetHeight), bw: baseW })); } catch { /* resized for this visit */ } };
+    applySize(saved && saved.w > 0 && saved.h > 0 ? saved : null);
+    const ro = new ResizeObserver(fitContent);
+    ro.observe(card); ro.observe(inner);
+    // Restore the saved spot again now that the saved size is applied (a wide default could have pushed it left).
+    try { const p = JSON.parse(localStorage.getItem(positionKey) || 'null'); if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) floatAt(p.x, p.y); } catch { /* default place */ }
+    // Resize from any side or corner. Left/top edges keep the opposite edge where it is.
+    const MIN_W = 160, MIN_H = 60;
+    let rs = null;
+    q('[data-rz]').forEach((el) => {
+      el.onpointerdown = (e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const dir = el.dataset.rz;
+        let r = card.getBoundingClientRect(), pr = pad.getBoundingClientRect();
+        if (/[nw]/.test(dir) && !card.classList.contains('floating')) { floatAt(r.left - pr.left, r.top - pr.top); r = card.getBoundingClientRect(); pr = pad.getBoundingClientRect(); }
+        rs = { id: e.pointerId, dir, sx: e.clientX, sy: e.clientY, x: r.left - pr.left, y: r.top - pr.top, w: r.width, h: r.height, el };
+        el.setPointerCapture(e.pointerId);
+        card.classList.add('resizing');
+        isDefault = false;
+      };
+      el.onpointermove = (e) => {
+        if (!rs || rs.id !== e.pointerId) return;
+        const { dir } = rs, dx = e.clientX - rs.sx, dy = e.clientY - rs.sy, floating = card.classList.contains('floating');
+        const cs = getComputedStyle(pad), inner = pad.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        let { x, y, w, h } = rs;
+        if (dir.includes('e')) w = Math.min(floating ? pad.clientWidth - x : inner, Math.max(MIN_W, rs.w + dx));
+        if (dir.includes('w')) { x = Math.min(rs.x + rs.w - MIN_W, Math.max(0, rs.x + dx)); w = rs.x + rs.w - x; }
+        card.style.width = Math.round(w) + 'px';
+        if (dir.includes('s')) h = Math.max(MIN_H, Math.min(floating ? pad.clientHeight - y : 1200, rs.h + dy));
+        else if (dir.includes('n')) { y = Math.min(rs.y + rs.h - MIN_H, Math.max(0, rs.y + dy)); h = rs.y + rs.h - y; }
+        card.style.height = Math.round(h) + 'px';
+        fitContent();
+        if (floating) { card.style.left = Math.round(x) + 'px'; card.style.top = Math.round(y) + 'px'; }
+      };
+      el.onpointerup = el.onpointercancel = (e) => endResize(e);
+      el.onclick = (e) => e.stopPropagation();
+    });
+    const endResize = (e) => {
+      if (!rs || (e && rs.id !== e.pointerId)) return;
+      rs = null; card.classList.remove('resizing');
+      storeSize();
+      if (card.classList.contains('floating')) savePos(floatAt(parseFloat(card.style.left), parseFloat(card.style.top)));
+    };
+    grip.onkeydown = (e) => {
+      const step = e.shiftKey ? 40 : 10, d = { ArrowRight: [step, 0], ArrowLeft: [-step, 0], ArrowDown: [0, step], ArrowUp: [0, -step] }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const r = card.getBoundingClientRect();
+      card.style.width = Math.min(pad.clientWidth, Math.max(MIN_W, r.width + d[0])) + 'px';
+      card.style.height = Math.min(1200, Math.max(MIN_H, r.height + d[1])) + 'px';
+      fitContent();
+      storeSize();
+    };
+    view.querySelector('[data-reminder-reset]').onclick = () => {
+      applySize(null);
+      keepInside();
+      try { localStorage.removeItem(sizeKey); } catch { /* nothing saved */ }
+      toast('WhatsApp Reminders size reset');
+    };
     q('[data-day]').forEach((b) => (b.onclick = () => { cal.sel = b.dataset.day; draw(); }));
     q('[data-pick]').forEach((b) => (b.onclick = () => { const d = parseDate(b.dataset.pick); move(d.getFullYear(), d.getMonth(), b.dataset.pick); }));
     q('[data-m]').forEach((b) => (b.onclick = () => move(cal.y, cal.m + +b.dataset.m)));
@@ -396,7 +574,7 @@ async function weddingsView(view) {
                 <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${clientLink(w)}`))}">WhatsApp</a>
                 <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a>`
               : `<span class="pj-dot">Not shared</span>${ps.length ? `<button class="btn sm ghost" data-sharenow="${w.id}">Share gallery</button>` : `<a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Upload photos</a>`}`}
-              ${ps.length ? `<button class="btn sm ghost" data-genkey="client" data-w="${w.id}">Generate Host Key</button><button class="btn sm ghost" data-genkey="guest" data-w="${w.id}">Generate Guest Key</button>` : ''}
+              ${ps.length ? `<button class="btn sm ghost" data-genkey="client" data-w="${w.id}">Copy host link + key</button><button class="btn sm ghost" data-genkey="guest" data-w="${w.id}">Copy guest link + key</button>` : ''}
               <a class="link small" href="/studio/weddings/${w.id}/gallery" data-link>Gallery design</a></div>
           </div></article>`;
       }).join('')}</div>` : `<p class="muted">${o.weddings.length ? 'No projects match.' : 'No projects yet. Add your first one.'}</p>`;
@@ -404,8 +582,6 @@ async function weddingsView(view) {
       list.querySelectorAll('[data-copylink]').forEach((b) => (b.onclick = () => copyText(b.dataset.copylink)));
       list.querySelectorAll('[data-genkey]').forEach((b) => (b.onclick = async () => {
         const w = wById[b.dataset.w], host = b.dataset.genkey === 'client';
-        const had = host ? w.client_key : w.guest_key;
-        if (had && !(await confirmBox(`Make a new ${host ? 'host' : 'guest'} key for ${w.couple}? The current ${host ? 'host' : 'guest'} key stops working.`, 'Generate key'))) return;
         const r = await api(`/weddings/${w.id}/keys`, { method: 'POST', body: { role: b.dataset.genkey } });
         if (host) w.client_key = r.key; else w.guest_key = r.key;
         w.gallery_on = 1; draw();
@@ -471,7 +647,7 @@ async function weddingsView(view) {
 }
 
 // ---------- One project ----------
-const TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['guests', 'Guests']];
+const TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['videos', 'Videos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['guests', 'Guests']];
 
 async function weddingView(view, id, tab) {
   const d = await api('/weddings/' + id);
@@ -487,7 +663,7 @@ async function weddingView(view, id, tab) {
   view.querySelector('[data-edit]').onclick = () => editWedding(w);
   view.querySelector('.status-sel').onchange = async (e) => { await api('/weddings/' + id, { method: 'PATCH', body: { status: e.target.value } }); toast('Status updated'); };
   const el = view.querySelector('#tab');
-  const fn = { overview: overviewTab, photos: photosTab, gallery: galleryTab, tasks: tasksTab, guests: guestsTab }[tab] || overviewTab;
+  const fn = { overview: overviewTab, photos: photosTab, videos: videoTab, gallery: galleryTab, tasks: tasksTab, guests: guestsTab }[tab] || overviewTab;
   await fn(el, d);
 }
 
@@ -545,7 +721,9 @@ async function overviewTab(el, d) {
           <a class="btn sm wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Photos from ${w.couple}: ${guestMsg}`)}">Share on WhatsApp</a></div></div></div>
     </section>
   </div>
+  <div data-event-package></div>
   <p class="small"><button class="link danger-link" data-del>Delete this project</button></p>`;
+  await photographerPackage(el.querySelector('[data-event-package]'), w.id);
   el.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
   el.querySelector('[data-reopen]')?.addEventListener('click', async () => { await api(`/weddings/${w.id}/reopen-picks`, { method: 'POST' }); toast('The client can change their favourites again'); refresh(); });
   el.querySelector('[data-del]').addEventListener('click', async () => {
@@ -562,12 +740,13 @@ async function photosTab(el, d) {
   let filter = 'all';
   el.innerHTML = `
   <div class="upload-box">
-    <div><b>Upload photos</b><p class="small muted">JPG or PNG. Faces are found automatically so guests can search with a selfie.${d.uploads ? ` <span class="upl-left">${uploadsLeftText(d.uploads)}</span>` : ''}</p></div>
+    <div><b>Upload photos</b><p class="small muted">JPG, PNG, WebP or HEIC/HEIF. HEIC photos are converted to JPEG for gallery viewing. Faces are found automatically so guests can search with a selfie.${d.uploads ? ` <span class="upl-left">${uploadsLeftText(d.uploads)}</span>` : ''}</p></div>
     <select class="upl-ev" aria-label="Section" ${d.events.length ? '' : 'hidden'}>${d.events.length ? '' : '<option value="">No section</option>'}${d.events.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>
-    <label class="btn dark">Choose photos<input type="file" accept="image/*" multiple hidden class="upl" /></label>
+    <label class="btn dark" tabindex="0" role="button">Choose photos<input type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,image/heif" multiple hidden class="upl" /></label>
     ${!d.photos.length && location.search.includes('samples') ? '<button class="btn ghost" data-sample>Add sample photos</button>' : ''}
   </div>
-  <div class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+  <div class="progress" hidden><div class="bar"><i></i></div><p role="status" aria-live="polite"></p></div>
+  ${d.photos.length ? '<p class="small muted">Missing selfie search results? <button class="btn sm ghost" data-scan-faces>Re-scan faces</button> Scans this project’s photos again without using upload credits.</p>' : ''}
   <div class="toolbar">
     <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button>
       <button class="chip-btn" data-f="picked">Client's favourites ${d.photos.filter((p) => p.picked).length}</button>
@@ -608,6 +787,8 @@ async function photosTab(el, d) {
   });
 
   const upload = async (files) => {
+    const releaseUpdate = holdUpdates();
+    try {
     const prog = el.querySelector('.progress'), bar = prog.querySelector('i'), txt = prog.querySelector('p');
     prog.hidden = false;
     el.querySelectorAll('.upload-box button, .upload-box label, .upload-box select').forEach((x) => x.classList.add('disabled'));
@@ -615,7 +796,7 @@ async function photosTab(el, d) {
     const { preparePhoto, loadFaces } = await import('../faces.js');
     try { await loadFaces(); } catch { toast('Face recognition could not start. Photos will upload without it.', 'bad'); }
     const eventId = el.querySelector('.upl-ev').value;
-    let ok = 0, faces = 0;
+    let ok = 0, faces = 0, unindexed = 0;
     for (let n = 0; n < files.length; n++) {
       const f = files[n];
       txt.textContent = `Uploading ${n + 1} of ${files.length} · finding faces…`;
@@ -627,16 +808,41 @@ async function photosTab(el, d) {
         form.append('faces', JSON.stringify(p.faces)); form.append('width', p.width); form.append('height', p.height);
         form.append('filename', f.name); form.append('event_id', eventId);
         await api(`/weddings/${w.id}/photos`, { method: 'POST', form });
-        ok++; faces += p.faces.length;
+        ok++; faces += p.faces.length; if (p.faceError) unindexed++;
       } catch (ex) {
         if (ex.status === 403) { toast(`${ex.message} ${files.length - n} photo${files.length - n === 1 ? ' was' : 's were'} not uploaded.`, 'bad'); break; }
         toast(`${f.name}: ${ex.message}`, 'bad');
       }
     }
     bar.style.width = '100%';
-    toast(`${ok} photo${ok === 1 ? '' : 's'} uploaded · ${faces} faces found`);
+    toast(`${ok} photo${ok === 1 ? '' : 's'} uploaded · ${faces} faces found${unindexed ? ` · ${unindexed} could not be scanned. Use Re-scan faces before sharing selfie search.` : ''}`, unindexed ? 'bad' : undefined);
     refresh();
+    } finally { releaseUpdate(); }
   };
+  el.querySelector('[data-scan-faces]')?.addEventListener('click', async (e) => {
+    const button = e.currentTarget, release = holdUpdates(); button.disabled = true;
+    const prog = el.querySelector('.progress'), text = prog.querySelector('p'), bar = prog.querySelector('i'); prog.hidden = false;
+    let scanned = 0, faces = 0, failed = 0;
+    try {
+      const { loadFaces, photoDescriptors } = await import('../faces.js');
+      text.textContent = 'Loading face recognition…'; await loadFaces();
+      for (const p of d.photos) {
+        text.textContent = `Scanning ${scanned + failed + 1} of ${d.photos.length} · ${p.filename}`;
+        try {
+          const r = await fetch(`/api/photos/${p.id}/full`); if (!r.ok) throw new Error('Photo could not be loaded');
+          const codes = await photoDescriptors(await r.blob());
+          await api(`/photos/${p.id}/faces`, { method: 'POST', body: { faces: codes } }); scanned++; faces += codes.length;
+        } catch { failed++; }
+        bar.style.width = `${(scanned + failed) / d.photos.length * 100}%`;
+      }
+      toast(`${scanned} photos scanned · ${faces} faces found${failed ? ` · ${failed} failed; try again` : ''}`, failed ? 'bad' : undefined);
+      refresh();
+    } catch (ex) { text.textContent = ex.message; toast(ex.message, 'bad'); }
+    finally { button.disabled = false; release(); }
+  });
+  el.querySelector('.upload-box label').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.querySelector('.upl').click(); }
+  });
   el.querySelector('.upl').addEventListener('change', (e) => { const fs = [...e.target.files]; if (fs.length) upload(fs); });
   el.querySelector('[data-sample]')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Loading samples…';
@@ -697,7 +903,7 @@ async function galleryTab(el, d) {
         <button type="button" class="btn sm ghost" data-copy>Copy</button>
         <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${link}`))}">WhatsApp</a></div>
       ${field('Gallery name', 'gallery_title', { value: w.gallery_title || '', placeholder: w.couple })}
-      ${field('Line under the name', 'gallery_subtitle', { value: w.gallery_subtitle || '', placeholder: fmtRange(w.start_date, w.end_date) || 'December 3rd, 2026' })}
+      ${field('Line under the name', 'gallery_subtitle', { value: w.gallery_subtitle || '', placeholder: w.start_date ? fmtRange(w.start_date, w.end_date) : 'Optional subtitle' })}
       <div class="gs-coverpick ${design.gallery_cover === 'none' ? 'off' : ''}"><p class="label">Cover photo</p>
       ${d.photos.length ? `<div class="gs-covers">${d.photos.map((p) => `<button type="button" data-cover="${p.id}" class="${p.id === cover ? 'on' : ''}" aria-label="Use photo ${p.id} as cover"><img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" /></button>`).join('')}</div>
         <label class="field"><span>Move the cover photo up or down</span><input type="range" name="gallery_focus" min="0" max="100" value="${w.gallery_focus ?? 50}" /></label>`
@@ -724,7 +930,7 @@ async function galleryTab(el, d) {
       </div>
       <label class="switch"><input type="checkbox" name="gallery_download" ${w.gallery_download ? 'checked' : ''} /><i></i><span><b>Allow downloads</b><small>Visitors can save single photos or the whole gallery.</small></span></label>
       <div class="ax"><p class="label">Access keys</p><div class="ax-list"><p class="muted small">Loading…</p></div>
-        <div class="btns"><button type="button" class="btn sm ghost" data-ax-new="client">+ Host key</button><button type="button" class="btn sm ghost" data-ax-new="guest">+ Guest key</button></div></div>
+        <div class="btns"><button type="button" class="btn sm ghost" data-ax-new="client">Get host key</button><button type="button" class="btn sm ghost" data-ax-new="guest">Get guest key</button></div></div>
       <p class="form-error" role="alert"></p>
       <div class="btns"><button class="btn dark" type="submit">Save gallery</button><a class="btn ghost" data-open href="/p/${w.gallery_token}" target="_blank" rel="noopener">${w.gallery_on ? 'Open gallery' : 'Preview'}</a></div>
     </form>
@@ -736,6 +942,23 @@ async function galleryTab(el, d) {
       <p class="small muted">How your client will see it. <a class="link" data-full target="_blank" rel="noopener">Open full preview</a></p></div>
   </div>`;
   const f = el.querySelector('form'), q = el.querySelector('.gq');
+  const option = (key) => f.querySelector(`[data-k="${key}"]`).closest('.gs-opt');
+  const group = (title, nodes, open = false) => {
+    const section = document.createElement('details');
+    section.className = 'gs-section'; section.name = `gallery-settings-${w.id}`; section.open = open;
+    const heading = document.createElement('summary'); heading.textContent = title;
+    const content = document.createElement('div'); content.className = 'gs-section-body';
+    nodes.forEach((node) => content.append(node)); section.append(heading, content);
+    f.insertBefore(section, f.querySelector('.form-error'));
+  };
+  group('Sharing', [f.gallery_on.closest('label'), f.querySelector('.gs-link')], true);
+  group('Gallery name', [f.gallery_title.closest('label'), f.gallery_subtitle.closest('label')]);
+  group('Cover', [option('gallery_cover'), f.querySelector('.gs-coverpick')]);
+  group('Layout', [option('gallery_layout')]);
+  group('Style', ['gallery_font', 'gallery_style', 'gallery_size', 'gallery_gap', 'gallery_corner'].map(option));
+  group('Watermark', [f.querySelector('.wm-set')]);
+  group('Access & downloads', [f.gallery_download.closest('label'), f.querySelector('.ax')]);
+  f.querySelector('.gs-opts').remove();
   const previewUrl = () => {
     const q = new URLSearchParams({ embed: '1', d_title: f.gallery_title.value.trim(), d_subtitle: f.gallery_subtitle.value.trim(), d_focus: f.gallery_focus?.value ?? 50 });
     GOPTS.forEach(([k]) => q.set('d_' + k.replace('gallery_', ''), design[k]));
@@ -773,7 +996,7 @@ async function galleryTab(el, d) {
     q.className = `gq gal-${design.gallery_style} gq-c-${design.gallery_cover} gq-f-${design.gallery_font} gq-s-${design.gallery_size} gq-g-${design.gallery_gap} gq-r-${design.gallery_corner}`;
     const title = f.gallery_title.value.trim() || w.couple;
     q.querySelector('.gq-text b').textContent = title; q.querySelector('.gq-bar b').textContent = title;
-    q.querySelector('.gq-text em').textContent = f.gallery_subtitle.value.trim() || fmtRange(w.start_date, w.end_date);
+    q.querySelector('.gq-text em').textContent = f.gallery_subtitle.value.trim() || (w.start_date ? fmtRange(w.start_date, w.end_date) : '');
     q.querySelector('.gq-cover').innerHTML = cover ? `<img src="${photoSrc({ id: cover }, 'thumb')}" alt="" style="object-position:50% ${f.gallery_focus?.value ?? 50}%" />` : '';
     const cols = design.gallery_size === 'large' ? 2 : 3, gq = q.querySelector('.gq-grid');
     // The chosen layout drawn small, with this project's photos.
@@ -785,6 +1008,7 @@ async function galleryTab(el, d) {
     el.querySelector('[data-full]').href = previewUrl();
   };
   f.addEventListener('input', sync);
+  f.querySelectorAll('.gs-section').forEach((section) => section.addEventListener('toggle', () => { if (section.open) requestAnimationFrame(sync); }));
   el.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => {
     design[b.dataset.k] = b.dataset.v;
     el.querySelectorAll(`[data-k="${b.dataset.k}"]`).forEach((x) => x.classList.toggle('on', x === b));
@@ -869,7 +1093,7 @@ async function galleryTab(el, d) {
 const AX_FLAGS = [['can_view', 'See the gallery'], ['can_download', 'Download'], ['can_select', 'Pick favourites'], ['can_search', 'Selfie search']];
 async function accessManager(box, d) {
   const w = d.wedding, list = box.querySelector('.ax-list');
-  const sections = d.events.filter((e) => d.photos.some((p) => p.event_id === e.id));
+  const sections = d.events;
   let links = [];
   const draw = async () => {
     try { links = (await api(`/weddings/${w.id}/access`)).links; } catch (ex) { list.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; return; }
@@ -883,11 +1107,16 @@ async function accessManager(box, d) {
           <small class="ax-key">${l.role === 'client' ? 'Host' : 'Guest'} key <b>${esc(fmtKey(l.key))}</b></small>
           <small>${perms}${evs ? ' · only ' + esc(evs) : ''}</small>
           <small>${people}${l.max_uses ? ' of ' + l.max_uses : ''} ${people === 1 && !l.max_uses ? 'person' : 'people'}${l.expires_on ? ' · until ' + fmtDate(l.expires_on) : ' · no expiry'}</small></div>
-        <div class="btns"><button type="button" class="btn sm ghost" data-ax-copy="${l.id}">Copy key</button><button type="button" class="btn sm ghost" data-ax-new-key="${l.id}">New key</button><button type="button" class="btn sm ghost" data-ax-edit="${l.id}">Edit</button>
+        <div class="btns"><button type="button" class="btn sm ghost" data-ax-share="${l.id}">Copy link + key</button><button type="button" class="btn sm ghost" data-ax-copy="${l.id}">Copy key</button><button type="button" class="btn sm ghost" data-ax-new-key="${l.id}">Replace key</button><button type="button" class="btn sm ghost" data-ax-edit="${l.id}">Edit</button>
           <button type="button" class="btn sm ghost" data-ax-off="${l.id}">${l.revoked_at ? 'Turn on' : 'Turn off'}</button></div>
         ${l.people.length ? `<ul class="ax-people">${l.people.map((x) => `<li class="${x.revoked_at ? 'off' : ''}"><span>${esc(x.name)}${x.email ? ` <small>${esc(x.email)}</small>` : ''}</span><button type="button" class="link" data-ax-person="${x.id}" data-kind="${x.kind}" data-rev="${x.revoked_at ? 0 : 1}">${x.revoked_at ? 'Give access again' : 'Remove'}</button></li>`).join('')}</ul>` : ''}
       </div>`;
     }).join('') || '<p class="muted small">No access keys yet.</p>';
+    box.querySelectorAll('[data-ax-new]').forEach((b) => { b.hidden = links.some((l) => l.role === b.dataset.axNew); });
+    list.querySelectorAll('[data-ax-share]').forEach((b) => (b.onclick = () => {
+      const l = links.find((x) => x.id === +b.dataset.axShare);
+      copyText(`${location.origin}/p/${w.gallery_token}\n${l.role === 'client' ? 'Host' : 'Guest'} key: ${fmtKey(l.key)}`, 'Link and key copied');
+    }));
     list.querySelectorAll('[data-ax-copy]').forEach((b) => (b.onclick = () => copyText(fmtKey(links.find((l) => l.id === +b.dataset.axCopy).key))));
     list.querySelectorAll('[data-ax-new-key]').forEach((b) => (b.onclick = async () => {
       const l = links.find((x) => x.id === +b.dataset.axNewKey);
@@ -928,7 +1157,14 @@ async function accessManager(box, d) {
       },
     });
   };
-  box.querySelectorAll('[data-ax-new]').forEach((b) => (b.onclick = () => edit(b.dataset.axNew)));
+  box.querySelectorAll('[data-ax-new]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api(`/weddings/${w.id}/keys`, { method: 'POST', body: { role: b.dataset.axNew } });
+      await copyText(`${location.origin}/p/${w.gallery_token}\n${b.dataset.axNew === 'client' ? 'Host' : 'Guest'} key: ${fmtKey(r.key)}`, 'Link and key copied');
+      await draw();
+    } catch (ex) { toast(ex.message, 'bad'); } finally { b.disabled = false; }
+  }));
   draw();
 }
 
@@ -953,9 +1189,24 @@ async function tasksTab(el, d) {
       ${field('Due date', 'due_date', { type: 'date' })}`,
     onSubmit: async (f) => { if (!f.title?.trim()) throw new Error('Please describe the task'); await api(`/weddings/${w.id}/tasks`, { method: 'POST', body: f }); toast('Task added'); refresh(); },
   });
-  el.querySelectorAll('[data-status]').forEach((s) => s.addEventListener('change', async () => { await api('/tasks/' + s.dataset.status, { method: 'PATCH', body: { status: s.value } }); toast('Updated'); refresh(); }));
-  el.querySelectorAll('[data-assign]').forEach((s) => s.addEventListener('change', async () => { await api('/tasks/' + s.dataset.assign, { method: 'PATCH', body: { crew_id: s.value } }); toast('Assigned'); refresh(); }));
-  el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await api('/tasks/' + b.dataset.del, { method: 'DELETE' }); toast('Task deleted'); refresh(); }));
+  el.querySelectorAll('[data-status], [data-assign]').forEach((s) => {
+    let saved = s.value;
+    s.addEventListener('change', async () => {
+      s.disabled = true;
+      try {
+        const status = !!s.dataset.status;
+        await api('/tasks/' + (s.dataset.status || s.dataset.assign), { method: 'PATCH', body: status ? { status: s.value } : { crew_id: s.value } });
+        saved = s.value; toast(status ? 'Updated' : 'Assigned'); refresh();
+      } catch (ex) { s.value = saved; toast(ex.message, 'bad'); }
+      finally { s.disabled = false; }
+    });
+  });
+  el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api('/tasks/' + b.dataset.del, { method: 'DELETE' }); toast('Task deleted'); refresh(); }
+    catch (ex) { toast(ex.message, 'bad'); }
+    finally { b.disabled = false; }
+  }));
 }
 
 async function guestsTab(el, d) {
@@ -984,27 +1235,28 @@ async function storageView(view) {
   const s = await api('/storage');
   const pct = (s.used_bytes * 100) / s.quota_bytes;
   const photos = s.weddings.reduce((t, w) => t + w.photos, 0);
-  const withPhotos = s.weddings.filter((w) => w.photos);
+  const videos = s.weddings.reduce((t, w) => t + w.videos, 0);
+  const withPhotos = s.weddings.filter((w) => w.photos || w.videos);
   const max = Math.max(1, ...withPhotos.map((w) => w.bytes));
   view.innerHTML = `<div class="pad">
     <div class="head-row"><h1 class="display">Storage</h1><button class="btn ghost" data-upload>Upload photos</button></div>
     <div class="st-big"><b>${fmtBytes(s.used_bytes)}</b><span>used of ${fmtBytes(s.quota_bytes)}</span></div>
     <div class="meter ${pct > 90 ? 'full' : ''}" role="meter" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100" aria-label="Storage used"><i style="width:${Math.max(pct, 0.5)}%"></i></div>
-    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText(s)}${pct > 90 ? ' · <span class="warn">Almost full. Delete old photos to make room.</span>' : ''}</p>
+    <p class="small muted">${pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}% used · ${fmtBytes(Math.max(0, s.quota_bytes - s.used_bytes))} free · ${uploadsLeftText(s)}${pct > 90 ? ' · <span class="warn">Almost full. Delete photos or videos to make room.</span>' : ''}</p>
     <div class="stats">
       <div><b>${photos.toLocaleString('en-IN')}</b><span>Photos stored</span></div>
-      <div><b>${withPhotos.length}</b><span>Projects with photos</span></div>
-      <div><b>${photos ? fmtBytes(s.used_bytes / photos) : '—'}</b><span>Average per photo</span></div>
-      <div><b>${Math.max(0, Math.min(s.upload_limit - s.uploads_used, s.stored_limit - s.stored)).toLocaleString('en-IN')}</b><span>More photos you can add</span></div>
+      <div><b>${videos.toLocaleString('en-IN')}</b><span>Videos stored</span></div>
+      <div><b>${withPhotos.length}</b><span>Projects with media</span></div>
+      <div><b>${Math.max(0, Math.min(s.upload_limit - s.uploads_used, s.stored_limit - s.stored)).toLocaleString('en-IN')}</b><span>Item slots left</span></div>
     </div>
     <h2 class="h2">By project</h2>
-    ${withPhotos.length ? `<div class="wtable st-table"><div class="wt-h"><span>Project</span><span>Photos</span><span>Space</span><span></span></div>
+    ${withPhotos.length ? `<div class="wtable st-table"><div class="wt-h"><span>Project</span><span>Items</span><span>Space</span><span></span></div>
       ${withPhotos.map((w) => `<div class="wt-r"><span><b>${esc(w.couple)}</b><small>${fmtRange(w.start_date, w.end_date)} · ${statusLabel[w.status] || w.status}</small></span>
-        <span class="wt-num">${w.photos.toLocaleString('en-IN')}</span>
+        <span class="wt-num">${(w.photos + w.videos).toLocaleString('en-IN')}</span>
         <span class="wt-prog"><span class="pbar"><i style="width:${(w.bytes * 100) / max}%"></i></span><small>${fmtBytes(w.bytes)}</small></span>
-        <a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Manage photos</a></div>`).join('')}</div>`
-      : '<p class="muted">No photos yet. Space is used when you upload photos to a project.</p>'}
-    <p class="small muted">Each photo is kept as a full-size copy plus a small preview. To free up space, open a project and delete photos you no longer need.</p>
+        <a class="btn sm ghost" href="/studio/weddings/${w.id}/${w.videos ? 'videos' : 'photos'}" data-link>Manage media</a></div>`).join('')}</div>`
+      : '<p class="muted">No photos or videos yet.</p>'}
+    <p class="small muted">Photos and videos share your storage and upload limits. Deleting media frees space but doesn’t return upload credits.</p>
   </div>`;
   view.querySelector('[data-upload]').onclick = async () => uploadPhotos((await api('/overview')).weddings);
 }
@@ -1053,7 +1305,7 @@ async function teamView(view) {
       const roleList = c.role && !ROLES.includes(c.role) ? [...ROLES, c.role] : ROLES;
       return `<li class="row tm ${c.active ? '' : 'inactive'}"><span class="av">${esc(initials(c.name))}</span>
         <span class="grow"><b>${esc(c.name)}</b>${c.active ? '' : ' <span class="badge">Inactive</span>'}
-          <small>${esc([c.phone, c.email].filter(Boolean).join(' · ') || 'No contact yet')} · ${w.tasks} open task${w.tasks === 1 ? '' : 's'}</small>
+          <small>${esc([c.phone, c.email, `${w.tasks} open task${w.tasks === 1 ? '' : 's'}`].filter(Boolean).join(' · '))}</small>
           ${c.notes ? `<small class="tm-note">${esc(c.notes)}</small>` : ''}</span>
         <select data-role="${c.id}" aria-label="Role of ${esc(c.name)}">${roleList.map((r) => `<option ${r === c.role ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
         <span class="tm-act">
@@ -1064,15 +1316,20 @@ async function teamView(view) {
     }).join('')}</ul>` : `<p class="muted">${o.crew.length ? 'Nobody matches.' : 'No team members yet. Add your photographers, cinematographers and editors.'}</p>`;
     list.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => memberForm(o.crew.find((c) => c.id === +b.dataset.edit))));
     list.querySelectorAll('[data-role]').forEach((s) => (s.onchange = async () => {
-      await api('/crew/' + s.dataset.role, { method: 'PATCH', body: { role: s.value } }); toast('Role updated'); refresh();
+      try { await api('/crew/' + s.dataset.role, { method: 'PATCH', body: { role: s.value } }); toast('Role updated'); refresh(); }
+      catch (ex) { s.value = o.crew.find((c) => c.id === +s.dataset.role).role; toast(ex.message, 'bad'); }
     }));
     list.querySelectorAll('[data-active]').forEach((b) => (b.onclick = async () => {
       const c = o.crew.find((x) => x.id === +b.dataset.active);
-      await api('/crew/' + c.id, { method: 'PATCH', body: { active: !c.active } }); toast(c.active ? `${c.name} set inactive` : `${c.name} is active again`); refresh();
+      b.disabled = true;
+      try { await api('/crew/' + c.id, { method: 'PATCH', body: { active: !c.active } }); toast(c.active ? `${c.name} set inactive` : `${c.name} is active again`); refresh(); }
+      catch (ex) { toast(ex.message, 'bad'); }
+      finally { b.disabled = false; }
     }));
     list.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
       if (!(await confirmBox('Remove this person from your team? They will be taken off their shoots and tasks.', 'Remove'))) return;
-      await api('/crew/' + b.dataset.del, { method: 'DELETE' }); toast('Removed'); refresh();
+      try { await api('/crew/' + b.dataset.del, { method: 'DELETE' }); toast('Removed'); refresh(); }
+      catch (ex) { toast(ex.message, 'bad'); }
     }));
   };
   view.querySelector('[data-add]').onclick = () => memberForm();
@@ -1090,6 +1347,8 @@ function inviteText(w, link) {
 }
 async function settingsView(view) {
   await loadSession();
+  if (!view.isConnected) return;
+  if (!session.user) return go('/login', { replace: true });
   const s = session.studio || {}, u = session.user;
   const store = await api('/storage').catch(() => null);
   const sw = (name, label, help, on) => `<label class="switch"><input type="checkbox" name="${name}" ${on ? 'checked' : ''} /><i></i><span><b>${label}</b><small>${help}</small></span></label>`;
@@ -1097,9 +1356,9 @@ async function settingsView(view) {
   view.innerHTML = `<div class="pad narrow settings">
     <h1 class="display">Settings</h1>
     <nav class="set-nav">${sections.map(([k, l]) => `<button data-jump="${k}">${l}</button>`).join('')}</nav>
-    <form class="card" data-f="studio" id="set-studio" novalidate><h3>Studio profile</h3><p class="small muted">Shown to couples and guests, and on invoices later.</p>
+    <form class="card" data-f="studio" id="set-studio" novalidate><h3>Studio profile</h3><p class="small muted">Shown to clients and guests.</p>
       <div class="grid2">${field('Studio name', 'name', { value: s.name, required: true })}${field('Studio mobile', 'phone', { type: 'tel', value: s.phone })}
-      ${field('Studio email', 'email', { type: 'email', value: s.email })}${field('City', 'city', { value: s.city, placeholder: 'Mumbai' })}
+      ${field('Studio email', 'email', { type: 'email', value: s.email })}${field('City', 'city', { value: s.city })}
       ${field('Website or Instagram', 'website', { value: s.website, placeholder: 'instagram.com/yourstudio' })}${field('GSTIN (optional)', 'gstin', { value: s.gstin })}</div>
       <label class="field"><span>Address</span><textarea name="address" rows="2">${esc(s.address || '')}</textarea></label>
       <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Save</button></form>
@@ -1107,7 +1366,7 @@ async function settingsView(view) {
       ${sw('guest_search', 'Guests can find their photos with a selfie', 'Turn off to pause the guest page for all projects.', s.guest_search)}
       ${sw('guest_download', 'Guests can download their photos', 'When off, guests can still see their photos but not save them.', s.guest_download)}
       <p class="form-error" role="alert"></p><button class="btn dark" type="submit">Save</button></form>
-    <form class="card" data-f="msg" id="set-msg" novalidate><h3>WhatsApp invite message</h3><p class="small muted">Sent when you press "Send on WhatsApp" for a couple. You can use {client}, {couple}, {studio} and {link}.</p>
+    <form class="card" data-f="msg" id="set-msg" novalidate><h3>WhatsApp invite message</h3><p class="small muted">Save a message template for sharing gallery links. Variables: {client}, {couple}, {studio} and {link}.</p>
       <label class="field"><span>Message</span><textarea name="invite_message" rows="3" placeholder="${esc(DEFAULT_INVITE)}">${esc(s.invite_message || '')}</textarea></label>
       <p class="form-error" role="alert"></p><div class="btns"><button class="btn dark" type="submit">Save</button><button class="btn ghost" type="button" data-reset-msg>Use default</button></div></form>
     <form class="card" data-f="account" id="set-account" novalidate><h3>Your account</h3>

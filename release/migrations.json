@@ -1,0 +1,22 @@
+{
+  "0001_init.sql": "736fa5bdae5724b425707182473ea95f9f43f57e9b7651fb11bf516a3c1103b5",
+  "0002_calendar_team_settings.sql": "366eda48399d32ad57c2cccf99d881629d9c0469126a0213adbe29fb2b45d5af",
+  "0003_gallery.sql": "8593bed1251ca96e8001510c9e97800b4808a15dd1401f4b0b7756d17de6af61",
+  "0004_projects_gallery_design.sql": "91aab36b19a67e7b50955a89f20c8bda4a0d325ac8fcb00383bccef65853e5d2",
+  "0005_onboarding.sql": "68b30b25088be6a1873819dcb3e2476bdb56553e8c428f07c2c3b80f15726d43",
+  "0006_access.sql": "9ab89ad42fdd01f060df5717647d95e28debe43736be5a4b2926833c9f4e11fe",
+  "0007_access_keys.sql": "4fe0418916e6d5a3d12173a3198e5fcd0cbbe59d4fbbeba7ad186b65a5c0cc54",
+  "0008_gallery_layouts.sql": "cdba49f7986c70c957634d09dd12a4739cc282ddafb7625ab748aab1283ec39f",
+  "0009_watermark_cover.sql": "3a8c46f93530fb09200685ceba685a3947bb281bcc6bf4d7bc95594b75fb5678",
+  "0010_watermark_style.sql": "daa9c59be19f333db1949ff736a101977ccf32aefac38737c22fcae53a8bd8d1",
+  "0011_selfie_consent.sql": "dd53b09d1d2e3de80f0d57509f67a9ff5c8023c06ee571713c48cdbf816d66da",
+  "0012_cloud_storage.sql": "1976a7366fda428e885e83841ab966fbc33a0ec88a9164634b8d7d4d5b470b42",
+  "0013_free_storage_limit.sql": "058d7e40847173f571329bffdb140e659385b1efcc99c35531fed136ae8c8e15",
+  "0014_upload_allowance.sql": "07805c6387ed14c102e62284e6a54e9ae05be57bc3069efc05a9f155e9591a30",
+  "0015_plans.sql": "b14617bf2120b8cffd9a3a5195b224ba0ac1dc9b651cf2f1cb98dabc4e62787d",
+  "0016_plan_periods.sql": "482878993e406134cca9f826b67c8747b02873b2289ae6dac654869b15762b0f",
+  "0017_upload_slots.sql": "61e5fc23bb5d18c58058a7634327eb1db7e52d28a18a1a9dbd24200204a5f96d",
+  "0018_google_auth.sql": "4bcb0be562cdbc60bf0330b491ff96076a148dbdc12897456126cecc5da6bb45",
+  "0019_access_key_versions.sql": "6e3871acd88ac7f8de55541d1409bcaa662af8ba63db21b18ea22d8cb1de9856",
+  "0020_quotes_imports.sql": "7e7920ecf3c44a1dc3d20f5fff452c164d3791960ea9f61d620d5534c549d9e8"
+}

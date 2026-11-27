@@ -1,4 +1,17 @@
 node_modules
 dist
+.draft-dist
 .wrangler
 .dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+.release-dist
+backups/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.pem
+*.key

@@ -1,5 +1,242 @@
 // Server code for piksnic (Cloudflare Worker + D1).
 import { createHash } from 'node:crypto';
+import { packageInfo, packageRoute } from './packages.js';
+import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
+// Keep the Worker self-contained: the publishing target uploads one ES module.
+// Quotations and public-source imports. No provider credentials are stored or accepted.
+const image = v => typeof v === 'string' && ((/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 650000) || /^\/api\/quote-images\/[a-f0-9]{48}$/.test(v) || /^\/demo\/wedding-[a-z-]+\.jpg$/.test(v)) ? v : '';
+const colorHex = (v, fallback = '') => /^#[0-9a-f]{6}$/i.test(v) ? v : fallback;
+const clamp = (v, min, max, fallback) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(max, Math.max(min, n)) * 100) / 100 : fallback; };
+export const QUOTE_FONTS = ['classic','bodoni','cormorant','playfair','lora','inter','montserrat','arial','script','hand','italiana'];
+const font = (v, fallback) => QUOTE_FONTS.includes(v) ? v : fallback;
+const cleanLayer = (x, pages) => {
+  if (!x || !/^[a-z0-9-]{1,40}$/.test(x.id) || !pages.includes(x.page)) return null;
+  const l = { id: x.id, page: x.page, type: ['text','shape'].includes(x.type) ? x.type : 'photo', x: clamp(x.x, -100, 200, 10), y: clamp(x.y, -100, 300, 10), w: clamp(x.w, 2, 200, 40), h: clamp(x.h, x.type==='shape'?.1:2, 300, 30), z: Math.round(clamp(x.z, 0, 1000, 1)), rotate: clamp(x.rotate, -180, 180, 0), opacity: clamp(x.opacity, 5, 100, 100) };
+  if (l.type === 'shape')Object.assign(l,{bg:colorHex(x.bg,'#ffffff'),stroke:colorHex(x.stroke),stroke_width:clamp(x.stroke_width,0,5,0),radius:clamp(x.radius,0,50,0),shape:['rect','circle','torn'].includes(x.shape)?x.shape:'rect'});
+  else if (l.type === 'photo') { l.src = image(x.src); if (!l.src) return null; Object.assign(l, { fit: x.fit === 'contain' ? 'contain' : 'cover', fx: clamp(x.fx, 0, 100, 50), fy: clamp(x.fy, 0, 100, 50), zoom: clamp(x.zoom, 100, 400, 100), radius: clamp(x.radius, 0, 50, 0),shape:['rect','arch','circle'].includes(x.shape)?x.shape:'rect',mono:!!x.mono,frame:['thin','polaroid'].includes(x.frame)?x.frame:'' }); }
+  else Object.assign(l, { text: text(x.text, 4000), font: font(x.font, 'classic'), size: clamp(x.size, 0.5, 20, 3), color: colorHex(x.color, '#292623'), bg: colorHex(x.bg), align: ['left','center','right'].includes(x.align) ? x.align : 'left', bold: !!x.bold, italic: !!x.italic, line: clamp(x.line, 0.8, 3, 1.4), spacing: clamp(x.spacing, -0.1, 0.5, 0), upper: !!x.upper });
+  if(Number.isInteger(x.photo_slot)&&x.photo_slot>=0&&x.photo_slot<=8&&l.type==='photo')l.photo_slot=x.photo_slot;
+  if(Number.isInteger(x.delivery_index)&&x.delivery_index>=0&&x.delivery_index<12)l.delivery_index=x.delivery_index;
+  if(['client','contact','discount','tax'].includes(x.visibility))l.visibility=x.visibility;
+  if(x.logo_fallback===true)l.logo_fallback=true;
+  if(l.type==='text'){
+    if(['title','heading','body'].includes(x.font_role))l.font_role=x.font_role;
+    if(['studio','client','contact','date','venue','title','intro','about','footer','terms','total','pricing_note','total_label','discount_label','email','phone','number','valid_until','signature','discount-value','tax-value'].includes(x.binding)||/^item-(name|description|price|qty):[0-9]{1,2}$/.test(x.binding)||/^heading:(story|events|deliverables|pricing|terms)$/.test(x.binding)||/^event-(name|date|venue|guests|photo|video|drone|assistants):[0-9]{1,2}$/.test(x.binding)||/^delivery-(title|description):[0-9]{1,2}$/.test(x.binding)||/^custom-(title|body):[0-9]{1,2}$/.test(x.binding))l.binding=x.binding;
+  }
+  return l;
+};
+const text = (v, n = 200) => String(v ?? '').trim().slice(0, n);
+const number = (v, max = 1e8) => Math.round(Math.min(max, Math.max(0, Number(v) || 0)) * 100) / 100;
+export function cleanQuote(b) {
+  const d = {};
+  for (const k of ['title','number','studio','contact','client','email','phone','event','date','venue','valid_until','currency']) d[k] = text(b[k]);
+  if (!d.client || !d.title) throw new Error('Add a title and client name.');
+  d.intro = text(b.intro, 4000); d.terms = text(b.terms, 6000); d.footer = text(b.footer, 1000);
+  d.color = /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#5e1d18';
+  d.font = b.font === 'modern' ? 'modern' : 'classic'; d.layout = b.layout === 'minimal' ? 'minimal' : 'editorial';
+  d.currency = ['INR','USD','EUR','GBP','AED'].includes(d.currency) ? d.currency : 'INR';
+  d.logo = image(b.logo); d.photos = Array.isArray(b.photos) ? b.photos.slice(0, b.template ? 8 : 3).map(image) : [];
+  if (!b.template) d.photos = d.photos.filter(p => p.startsWith('data:'));
+  if (['white','burgundy'].includes(b.template)) {
+    d.template=b.template;
+    for(const k of ['pricing_note','about','signature','discount_label','total_label'])d[k]=text(b[k],k==='about'?6000:1000);
+    d.paper=/^#[0-9a-f]{6}$/i.test(b.paper)?b.paper:'#ffffff';
+    d.text_color=/^#[0-9a-f]{6}$/i.test(b.text_color)?b.text_color:'#ffffff';
+    d.text_size=Math.min(120,Math.max(80,Number(b.text_size)||100));
+    d.image_y=Math.min(100,Math.max(0,Number(b.image_y)||0));
+    d.show_client=b.show_client!==false;d.show_contact=b.show_contact!==false;
+    d.events=Array.isArray(b.events)?b.events.slice(0,18).map(e=>({name:text(e.name),date:text(e.date,10),venue:text(e.venue),guests:number(e.guests,100000),photo:number(e.photo,100),video:number(e.video,100),drone:number(e.drone,100),assistants:number(e.assistants,100)})):[];
+    d.deliverables=Array.isArray(b.deliverables)?b.deliverables.slice(0,12).map(x=>({title:text(x.title),description:text(x.description,4000)})):[];
+    d.headings={};for(const k of ['story','events','deliverables','pricing','terms'])d.headings[k]=text(b.headings?.[k]);
+    d.custom_sections=Array.isArray(b.custom_sections)?b.custom_sections.slice(0,40).map((x,i)=>({id:/^custom-[a-z0-9-]{1,50}$/.test(x.id)?x.id:'custom-'+i,kind:x.kind==='blank'?'blank':'text',title:text(x.title),body:text(x.body,6000)})):[];
+    const keys=['story','events','deliverables','pricing','terms','closing',...d.custom_sections.map(x=>x.id)];
+    d.sections=Array.isArray(b.sections)?[...new Set(b.sections.filter(k=>keys.includes(k)))]:['events','deliverables','pricing','terms','closing'];
+    if(['editorial','columns','minimal','pdf-white','pdf-burgundy'].includes(b.canvas_template)){d.canvas_template=b.canvas_template;d.reference_version=1;d.reference_item_count=clamp(b.reference_item_count,0,60,0);}
+    if(d.canvas_template?.startsWith('pdf-'))d.pdf_generated=Array.isArray(b.pdf_generated)?[...new Set(b.pdf_generated.filter(k=>typeof k==='string'&&/^[a-z0-9-]{1,70}$/.test(k)))].slice(0,450):[];
+    d.preset=['white','burgundy','ivory','noir'].includes(b.preset)?b.preset:d.template;
+    d.ink=colorHex(b.ink,'#292623');
+    const legacyTitle=b.font==='modern'?'arial':'classic';
+    d.title_font=font(b.title_font,legacyTitle);d.heading_font=font(b.heading_font,'arial');d.body_font=font(b.body_font,'arial');
+    d.photo_adjust=Array.isArray(b.photo_adjust)?b.photo_adjust.slice(0,8).map(a=>({x:clamp(a?.x,0,100,50),y:clamp(a?.y,0,100,50)})):[];
+    d.page_bg={};for(const k of ['cover',...keys])if(colorHex(b.page_bg?.[k]))d.page_bg[k]=b.page_bg[k];
+    d.layers=Array.isArray(b.layers)?b.layers.slice(0,400).map(x=>cleanLayer(x,['cover',...keys])).filter(Boolean):[];
+  }
+  d.items = Array.isArray(b.items) ? b.items.slice(0, 60).map(x => ({ name: text(x.name, 500), description: text(x.description, 1000), qty: number(x.qty, 10000), rate: number(x.rate, 1e7) })) : [];
+  if (b.template) d.show_rates = !!b.show_rates;
+  if (!d.items.length || d.items.some(x => !x.name || !x.qty)) throw new Error('Add at least one service with a name and quantity.');
+  d.tax = number(b.tax, 100); d.discount = number(b.discount);
+  return d;
+}
+// Only known public photo CDNs/providers. Revalidate every redirect; never fetch arbitrary hosts.
+export function sourceURL(value) {
+  const u = new URL(value);
+  const allowed = ['drive.google.com','drive.usercontent.google.com','googleusercontent.com','dropbox.com','dropboxusercontent.com','pixieset.com','pictime.com','pic-time.com','shootproof.com','smugmug.com','zenfolio.com'];
+  if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || !allowed.some(h => u.hostname === h || u.hostname.endsWith('.' + h))) throw new Error('Use a public Google Drive, Dropbox or supported photography-site photo link.');
+  if (u.hostname === 'drive.google.com') {
+    const id = u.pathname.match(/\/file\/d\/([\w-]+)/)?.[1] || u.searchParams.get('id');
+    if (!id || !/^[\w-]+$/.test(id)) throw new Error('Use an individual Google Drive file link, not a folder link.');
+    return new URL('https://drive.usercontent.google.com/download?id=' + id + '&export=download');
+  }
+  if (u.hostname === 'www.dropbox.com' || u.hostname === 'dropbox.com') { u.searchParams.delete('raw'); u.searchParams.set('dl','1'); }
+  return u;
+}
+export async function toolsRoute(req, env, user, path, { json, need, requirePhotographer, randomHex }) {
+  const method = req.method;
+  let m;
+  if ((m = path.match(/^\/q\/([a-f0-9]{48})$/)) && method === 'GET') {
+    const q = await env.DB.prepare('SELECT document FROM quotations WHERE share_token = ?').bind(m[1]).first();
+    need(q, 404, 'This quotation is no longer shared.');
+    return json({ document: JSON.parse(q.document) });
+  }
+  if ((m = path.match(/^\/quote-images\/([a-f0-9]{48})$/)) && method === 'GET') {
+    const img = await env.DB.prepare('SELECT mime, data FROM quote_images WHERE token = ?').bind(m[1]).first();
+    need(img, 404, 'Photo not found');
+    return new Response(img.data, { headers: { 'content-type': img.mime, 'x-piksnic-cache': 'immutable', 'x-content-type-options': 'nosniff' } });
+  }
+  if (path === '/portfolio') {
+    requirePhotographer(user);
+    need(user.studio_id, 403, 'A studio is required.');
+    if (method === 'GET') {
+      const row = await env.DB.prepare('SELECT document FROM portfolios WHERE studio_id = ?').bind(user.studio_id).first();
+      return json({ document: row ? JSON.parse(row.document) : null });
+    }
+    if (method === 'PUT') {
+      need(req.headers.get('origin') === new URL(req.url).origin && req.headers.get('content-type')?.startsWith('application/json'), 403, 'Please save from this website.');
+      const raw = await req.text();
+      need(raw.length <= 3000000, 413, 'Portfolio is too large.');
+      let b; try { b = JSON.parse(raw); } catch { need(false, 400, 'Invalid portfolio.'); }
+      need(b && typeof b === 'object' && !Array.isArray(b), 400, 'Invalid portfolio.');
+      const document = {
+        title: text(b.title, 200), tagline: text(b.tagline, 500), about: text(b.about, 4000), contact: text(b.contact, 300),
+        eyebrow: text(b.eyebrow ?? 'PHOTOGRAPHY & STORIES', 120), about_heading: text(b.about_heading ?? 'Our story', 120), gallery_heading: text(b.gallery_heading ?? 'Selected work', 120),
+        show_about: b.show_about !== false, show_gallery: b.show_gallery !== false,
+        layout: ['editorial','grid','minimal','truth','adventure','filmstrip','north','portrait','stories','floral','wedding','evora','masonry'].includes(b.layout) ? b.layout : 'editorial',
+        font: ['classic','modern','editorial-serif','geometric','humanist','typewriter'].includes(b.font) ? b.font : 'classic',
+        color: colorHex(b.color, '#59433b'), background: colorHex(b.background, '#faf7f2'),
+        photos: Array.isArray(b.photos) ? b.photos.slice(0, 6).map(image).filter(Boolean) : [],
+        photo_adjust: Array.isArray(b.photo_adjust) ? b.photo_adjust.slice(0, 6).map(p => ({ x: clamp(p?.x, 0, 100, 50), y: clamp(p?.y, 0, 100, 50), zoom: clamp(p?.zoom, 100, 200, 100) })) : [],
+        section_order: Array.isArray(b.section_order) && b.section_order.length === 2 && new Set(b.section_order).size === 2 && b.section_order.every(s => ['gallery','about'].includes(s)) ? b.section_order : ['gallery','about'],
+        hero_align: ['left','center','right'].includes(b.hero_align) ? b.hero_align : 'center',
+        hero_size: clamp(b.hero_size, 70, 150, 100),
+      };
+      await env.DB.prepare('INSERT INTO portfolios (studio_id, document) VALUES (?, ?) ON CONFLICT(studio_id) DO UPDATE SET document = excluded.document, updated_at = CURRENT_TIMESTAMP').bind(user.studio_id, JSON.stringify(document)).run();
+      return json({ document });
+    }
+    need(false, 405, 'Method not allowed');
+  }
+  if (!path.startsWith('/quotations') && path !== '/imports/source') return null;
+  requirePhotographer(user);
+  if (path === '/quotations/images' && method === 'POST') {
+    need(req.headers.get('origin') === new URL(req.url).origin && req.headers.get('content-type')?.startsWith('application/json'), 403, 'Please upload from this website.');
+    need(Number(req.headers.get('content-length') || 0) <= 2700000, 413, 'This photo is too large. Use a photo under 2 MB.');
+    let b; try { b = await req.json(); } catch { need(false, 400, 'Invalid photo'); }
+    const match = typeof b?.data === 'string' && b.data.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+    need(match, 400, 'Choose a JPG, PNG or WebP photo.');
+    const bytes = Uint8Array.from(atob(match[2]), c => c.charCodeAt(0));
+    need(bytes.length <= 1900000, 413, 'This photo is too large. Use a photo under 2 MB.');
+    const magic = { jpeg: bytes[0] === 0xff && bytes[1] === 0xd8, png: bytes[0] === 0x89 && bytes[1] === 0x50, webp: bytes[8] === 0x57 && bytes[9] === 0x45 };
+    need(magic[match[1]], 400, 'This file is not a real photo.');
+    const count = await env.DB.prepare('SELECT COUNT(*) n FROM quote_images WHERE studio_id = ?').bind(user.studio_id).first();
+    need(count.n < 5000, 413, 'Your quotation photo library is full.');
+    const token = randomHex(24);
+    await env.DB.prepare('INSERT INTO quote_images (token, studio_id, mime, data) VALUES (?, ?, ?, ?)').bind(token, user.studio_id, 'image/' + match[1], bytes).run();
+    return json({ url: '/api/quote-images/' + token }, 201);
+  }
+  if (path === '/imports/source' && method === 'POST') {
+    const b = await req.json();
+    let url;
+    try { url = sourceURL(b.url); } catch(e) { need(false, 400, e.message); }
+    let response;
+    for (let hop = 0; hop < 5; hop++) {
+      response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(25000) });
+      if (![301,302,303,307,308].includes(response.status)) break;
+      await response.body?.cancel();
+      try { url = sourceURL(new URL(response.headers.get('location'), url).href); } catch { need(false, 400, 'This provider redirects to an unsupported host. Use its original download or a folder export.'); }
+    }
+    need(response.ok, 400, 'The provider did not allow this download. Check that the file is public.');
+    const max = env.S3_BUCKET ? 35 * 1024 * 1024 : 1900000;
+    need(Number(response.headers.get('content-length') || 0) <= max, 413, 'Photo exceeds the import size limit.');
+    const reader = response.body.getReader(), chunks = []; let size = 0;
+    while (true) {
+      const {done,value} = await reader.read(); if (done) break;
+      size += value.length;
+      if (size > max) { await reader.cancel(); need(false, 413, 'Photo exceeds the import size limit.'); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size); let offset = 0;
+    for (const c of chunks) { bytes.set(c, offset); offset += c.length; }
+    need(bytes[0] === 255 && bytes[1] === 216, 400, 'This is not an original JPEG download. Private pages, folder links and ZIPs cannot be imported as photo links.');
+    return new Response(bytes, { headers: { 'content-type':'image/jpeg', 'cache-control':'no-store', 'x-content-type-options':'nosniff' } });
+  }
+  if (path === '/quotations' && method === 'GET') {
+    const {results} = await env.DB.prepare('SELECT id, document, share_token, updated_at FROM quotations WHERE studio_id = ? ORDER BY id DESC').bind(user.studio_id).all();
+    return json(results.map(q => ({ id:q.id, document:JSON.parse(q.document), shared:!!q.share_token, updated_at:q.updated_at })));
+  }
+  m = path.match(/^\/quotations\/(\d+)(\/share)?$/);
+  const id = m ? +m[1] : 0;
+  let q;
+  if (id) { q = await env.DB.prepare('SELECT * FROM quotations WHERE id = ? AND studio_id = ?').bind(id,user.studio_id).first(); need(q,404,'Quotation not found'); }
+  if (q && m[2] && method === 'POST') {
+    const b = await req.json(), token = b.enabled ? randomHex(24) : null;
+    await env.DB.prepare('UPDATE quotations SET share_token = ? WHERE id = ?').bind(token,id).run();
+    return json({ url: token ? '/q/' + token : null });
+  }
+  if (q && !m[2] && method === 'GET') return json({ id, document:JSON.parse(q.document), shared:!!q.share_token });
+  if ((path === '/quotations' && method === 'POST') || (q && !m[2] && method === 'PUT')) {
+    need(Number(req.headers.get('content-length') || 0) <= 3000000,413,'Quotation images are too large');
+    const raw = await req.text(); need(new TextEncoder().encode(raw).length <= 1850000,413,'Quotation images are too large together. Use smaller images.');
+    let document;
+    try { document = cleanQuote(JSON.parse(raw)); } catch(e) { need(false,400,e.message); }
+    if (id) await env.DB.prepare("UPDATE quotations SET document = ?, updated_at = datetime('now') WHERE id = ?").bind(JSON.stringify(document),id).run();
+    else q = await env.DB.prepare('INSERT INTO quotations (studio_id, document) VALUES (?, ?) RETURNING id').bind(user.studio_id,JSON.stringify(document)).first();
+    return json({id:id || q.id, document},id ? 200 : 201);
+  }
+  return null;
+}
+
+// Public web client ID, not a secret. Published sites do not inherit wrangler's local vars.
+// An Environment value overrides this; an explicit empty value disables Google login.
+const googleClientId = (env) => env.GOOGLE_CLIENT_ID ?? '225224530561-bbk8vrq7hk4ns4ggli52j6fem1eg6ci4.apps.googleusercontent.com';
+// Verify Google Identity Services ID tokens using rotating public keys (no client secret).
+let googleKeys = [], googleKeysExpire = 0;
+const decodeGoogle = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const parseGoogle = (s) => JSON.parse(new TextDecoder().decode(decodeGoogle(s)));
+export async function verifyGoogleToken(token, clientId, nonce) {
+  const invalid = () => { throw new Error('Google sign-in could not be verified. Please try again.'); };
+  if (typeof token !== 'string' || token.length > 16000 || !clientId || !nonce) invalid();
+  let header, claims, parts;
+  try {
+    parts = token.split('.');
+    if (parts.length !== 3) invalid();
+    header = parseGoogle(parts[0]); claims = parseGoogle(parts[1]);
+  } catch { invalid(); }
+  const now = Math.floor(Date.now() / 1000);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' ||
+      !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss) ||
+      claims.aud !== clientId || (claims.azp && claims.azp !== clientId) ||
+      !Number.isFinite(claims.exp) || claims.exp <= now ||
+      !Number.isFinite(claims.iat) || claims.iat > now + 60 ||
+      (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now)) ||
+      claims.nonce !== nonce || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 255 ||
+      claims.email_verified !== true || typeof claims.email !== 'string' || claims.email.length > 120 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) invalid();
+  if (Date.now() >= googleKeysExpire) {
+    const response = await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('Google is unavailable right now. Please try again.');
+    const data = await response.json();
+    if (!Array.isArray(data.keys)) invalid();
+    googleKeys = data.keys;
+    const age = Number(response.headers.get('cache-control')?.match(/max-age=(\d+)/)?.[1] || 300);
+    googleKeysExpire = Date.now() + Math.min(age, 86400) * 1000;
+  }
+  const jwk = googleKeys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+  if (!jwk) invalid();
+  try {
+    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, decodeGoogle(parts[2]), new TextEncoder().encode(parts.slice(0, 2).join('.')))) invalid();
+  } catch { invalid(); }
+  return claims;
+}
 // Photographers and couples have accounts; guests use a wedding code plus a private guest token.
 
 const SESSION_DAYS = 30;
@@ -28,8 +265,8 @@ function entitlement(s) {
   const lim = p.custom ? { stored: s.stored_limit, uploads: s.upload_limit } : p[b];
   return { plan: s.plan, billing: b, stored: lim.stored, uploads: lim.uploads, uploadsUsed: s.period_uploads, lifetime: false, status: s.plan_status, period_end: s.period_end };
 }
-// Photos the account keeps (the demo's sample photos don't count).
-const STORED_SQL = "(SELECT COUNT(*) FROM photos p JOIN weddings x ON x.id = p.wedding_id WHERE x.studio_id = ? AND p.blob_key NOT LIKE 'demo:%')";
+// Each photo or video occupies one stored item; sample photos don't count.
+const STORED_SQL = "(SELECT COALESCE(SUM((SELECT COUNT(*) FROM photos p WHERE p.wedding_id = x.id AND p.blob_key NOT LIKE 'demo:%') + (SELECT COUNT(*) FROM gallery_videos v WHERE v.wedding_id = x.id)),0) FROM weddings x WHERE x.studio_id = ?)";
 const uploadsOf = async (env, studioId) => {
   const s = await env.DB.prepare(`SELECT s.*, ${STORED_SQL} AS stored_now FROM studios s WHERE s.id = ?`).bind(studioId, studioId).first();
   const e = entitlement(s);
@@ -79,7 +316,7 @@ async function applyPlan(env, studioId, kind, { plan, billing = 'monthly', amoun
 
 // ---------- helpers ----------
 const json = (data, status = 200, headers = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...headers } });
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers } });
 const fail = (status, error) => json({ error }, status);
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const need = (cond, status, msg) => { if (!cond) throw new HttpError(status, msg); };
@@ -110,14 +347,18 @@ function safeEqual(a, b) {
 function cookie(req, name) {
   const c = req.headers.get('cookie') || '';
   const m = c.match(new RegExp('(?:^|; )' + name + '=([^;]+)'));
-  return m ? decodeURIComponent(m[1]) : null;
+  try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; }
 }
 function sessionCookie(token, maxAge) {
   return `sid=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 async function body(req) {
-  try { return await req.json(); } catch { throw new HttpError(400, 'Invalid request'); }
+  try {
+    const value = await req.json();
+    need(value && typeof value === 'object' && !Array.isArray(value), 400, 'Invalid request');
+    return value;
+  } catch { throw new HttpError(400, 'Invalid request'); }
 }
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const int = (v) => { const n = parseInt(String(v ?? '').replace(/[^\d-]/g, ''), 10); return Number.isFinite(n) ? n : 0; };
@@ -129,10 +370,12 @@ function toBytes(v) {
   return Uint8Array.from(v || []);
 }
 function b64ToDescriptor(b64) {
-  const bin = atob(String(b64 || ''));
+  let bin;
+  try { bin = atob(String(b64 || '')); } catch { throw new HttpError(400, 'Invalid face data'); }
   need(bin.length === 512, 400, 'Invalid face data');
   const u = new Uint8Array(512);
   for (let i = 0; i < 512; i++) u[i] = bin.charCodeAt(i);
+  need(new Float32Array(u.buffer).every(Number.isFinite), 400, 'Invalid face data');
   return u;
 }
 // ---------- cloud photo storage (any S3-compatible bucket: Cloudflare R2, Amazon S3, Backblaze B2 …) ----------
@@ -165,13 +408,14 @@ async function s3(env, method, key, { body, query = '', headers = {} } = {}) {
 }
 async function s3Put(env, key, data) {
   const r = await s3(env, 'PUT', key, { body: data, headers: { 'content-type': 'image/jpeg' } });
-  if (!r.ok) { console.error('storage put', r.status, (await r.text()).slice(0, 300)); throw new HttpError(502, 'The photo could not be saved to storage. Please try again.'); }
+  if (!r.ok) { console.error('storage put failed', r.status); throw new HttpError(502, 'The photo could not be saved to storage. Please try again.'); }
 }
 async function s3Delete(env, keys) {
   for (let i = 0; i < keys.length; i += 1000) {
     const body = enc.encode(`<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>${keys.slice(i, i + 1000).map((k) => `<Object><Key>${k}</Key></Object>`).join('')}</Delete>`);
     const r = await s3(env, 'POST', '', { body, query: 'delete=', headers: { 'content-md5': createHash('md5').update(body).digest('base64'), 'content-type': 'application/xml' } });
-    if (!r.ok) { console.error('storage delete', r.status, (await r.text()).slice(0, 300)); throw new HttpError(502, 'The photos could not be removed from storage. Please try again.'); }
+    const result = await r.text();
+    if (!r.ok || /<Error(?:\s|>)/.test(result)) { console.error('storage delete failed', r.status); throw new HttpError(502, 'The photos could not be removed from storage. Please try again.'); }
   }
 }
 const blobKeys = (rows) => rows.filter((r) => r.blob_key && !r.blob_key.startsWith('demo:')).flatMap((r) => [`${r.blob_key}-full.jpg`, `${r.blob_key}-thumb.jpg`]);
@@ -267,20 +511,51 @@ async function startSession(env, userId) {
   return sessionCookie(token, SESSION_DAYS * 86400);
 }
 
+// Only same-origin JSON callbacks with a token nonce bound to our HttpOnly cookie are accepted.
+async function googleIdentity(req, env, credential) {
+  const clientId = googleClientId(env);
+  need(clientId, 503, 'Google sign-in is not configured yet. Please use email and password.');
+  need(req.headers.get('origin') === new URL(req.url).origin && req.headers.get('content-type')?.startsWith('application/json'), 403, 'Please sign in from this website.');
+  try { return await verifyGoogleToken(credential, clientId, cookie(req, 'google_nonce')); }
+  catch (e) { throw new HttpError(401, e.message); }
+}
+const googleNonceCookie = (nonce, age = 600) => `google_nonce=${nonce}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+async function googleLogin(req, env) {
+  const b = await body(req), identity = await googleIdentity(req, env, b.credential);
+  let u = await env.DB.prepare('SELECT id, role FROM users WHERE google_sub = ?').bind(identity.sub).first();
+  if (!u) {
+    u = await env.DB.prepare('SELECT id, role, google_sub FROM users WHERE email = ?').bind(identity.email.toLowerCase()).first();
+    if (!u) return json({ signup_required: true, name: str(identity.name, 80), email: identity.email.toLowerCase() });
+    // Google is not authoritative for third-party email addresses. Never silently link those accounts.
+    need(!u.google_sub && (identity.email.toLowerCase().endsWith('@gmail.com') || identity.hd), 409, 'Please log in with your existing email and password. This Google account cannot be linked automatically.');
+    await env.DB.prepare('UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL').bind(identity.sub, u.id).run();
+  }
+  const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  headers.append('set-cookie', await startSession(env, u.id));
+  headers.append('set-cookie', googleNonceCookie('', 0));
+  return new Response(JSON.stringify({ ok: true, role: u.role }), { headers });
+}
+
 async function signup(req, env) {
+  requireAuthOrigin(req);
   const b = await body(req);
-  const role = b.role === 'client' ? 'client' : 'photographer';
+  const google = b.credential ? await googleIdentity(req, env, b.credential) : null;
+  if (google) b.email = google.email;
+  // Hosts and guests share an identity account; gallery-key grants, never this account role, decide permissions.
+  const galleryAccount = b.gallery === true && ['client', 'guest'].includes(b.role);
+  const role = galleryAccount || b.role === 'client' ? 'client' : 'photographer';
   const name = str(b.name, 80), studio = str(b.studio, 80), email = str(b.email, 120).toLowerCase(), phone = str(b.phone, 20);
   const password = String(b.password || '');
   need(name, 400, 'Please enter your name');
   if (role === 'photographer') need(studio, 400, 'Please enter your studio name');
-  else need(str(b.event_name, 100), 400, 'Please give your event a name');
+  else if (!galleryAccount) need(str(b.event_name, 100), 400, 'Please give your event a name');
   if (b.event_date) need(/^\d{4}-\d{2}-\d{2}$/.test(String(b.event_date)), 400, 'Please pick a valid date');
   need(isEmail(email), 400, 'Please enter a valid email');
-  need(password.length >= 8, 400, 'Password must be at least 8 characters');
+  need(google || password.length >= 8, 400, 'Password must be at least 8 characters');
   const exists = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
   need(!exists, 409, 'An account with this email already exists. Please log in.');
-  const { hash, salt } = await hashPassword(password);
+  const { hash, salt } = await hashPassword(google ? randomHex(32) : password);
+  if (google) need(!await env.DB.prepare('SELECT id FROM users WHERE google_sub = ?').bind(google.sub).first(), 409, 'An account with this Google login already exists. Please log in.');
   let u;
   if (role === 'photographer') {
     const s = await env.DB.prepare(`INSERT INTO studios (name, phone, city, website, storage_gb) VALUES (?, ?, ?, ?, ${FREE_STORAGE_GB}) RETURNING id`)
@@ -292,13 +567,21 @@ async function signup(req, env) {
     u = await env.DB.prepare(
       "INSERT INTO users (email, name, phone, role, password_hash, salt) VALUES (?, ?, ?, 'client', ?, ?) RETURNING id"
     ).bind(email, name, phone, hash, salt).first();
-    await env.DB.prepare('INSERT INTO client_profiles (user_id, event_name, event_kind, event_date, city, photographer) VALUES (?, ?, ?, ?, ?, ?)')
+    if (!galleryAccount) await env.DB.prepare('INSERT INTO client_profiles (user_id, event_name, event_kind, event_date, city, photographer) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(u.id, str(b.event_name, 100), str(b.event_kind, 40), str(b.event_date, 10), str(b.city, 60), str(b.photographer, 80)).run();
   }
-  return json({ ok: true, role }, 201, { 'set-cookie': await startSession(env, u.id) });
+  if (google) await env.DB.prepare('UPDATE users SET google_sub = ? WHERE id = ?').bind(google.sub, u.id).run();
+  const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': await startSession(env, u.id) });
+  if (google) headers.append('set-cookie', googleNonceCookie('', 0));
+  return new Response(JSON.stringify({ ok: true, role }), { status: 201, headers });
+}
+
+function requireAuthOrigin(req, jsonBody = true) {
+  need(req.headers.get('origin') === new URL(req.url).origin && (!jsonBody || req.headers.get('content-type')?.startsWith('application/json')), 403, 'Please sign in from this website.');
 }
 
 async function login(req, env) {
+  requireAuthOrigin(req);
   const b = await body(req);
   const email = str(b.email, 120).toLowerCase();
   const u = await env.DB.prepare('SELECT id, role, password_hash, salt FROM users WHERE email = ?').bind(email).first();
@@ -393,6 +676,7 @@ async function backfillDemoFaces(req, env, studioId) {
 }
 
 async function addDemoPhotos(req, env, weddingId, kind) {
+  need(!await packageInfo(env, weddingId), 400, 'Upload your own photos for packaged events; samples are disabled.');
   const db = env.DB;
   const faces = await demoFaces(req, env);
   let cover = null;
@@ -448,6 +732,7 @@ async function seedDemo(req, env, studioId, crew) {
 }
 
 async function logout(req, env) {
+  requireAuthOrigin(req, false);
   const token = cookie(req, 'sid');
   if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
@@ -483,26 +768,16 @@ async function acceptInvite(req, env, token) {
   ).bind(email, name, str(b.phone, 20), hash, salt).first();
   await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ?').bind(u.id, email, w.id).run();
   await ensureLinks(env, 'w.id = ?', w.id);
-  const cl = await env.DB.prepare("SELECT id FROM access_links WHERE wedding_id = ? AND role = 'client' ORDER BY revoked_at IS NOT NULL, id LIMIT 1").bind(w.id).first();
-  await env.DB.prepare('INSERT OR IGNORE INTO access_grants (link_id, wedding_id, user_id) VALUES (?, ?, ?)').bind(cl.id, w.id, u.id).run();
+  const cl = await env.DB.prepare("SELECT id, key_version FROM access_links WHERE wedding_id = ? AND role = 'client' ORDER BY revoked_at IS NOT NULL, id LIMIT 1").bind(w.id).first();
+  await env.DB.prepare('INSERT OR IGNORE INTO access_grants (link_id, wedding_id, user_id, key_version) VALUES (?, ?, ?, ?)').bind(cl.id, w.id, u.id, cl.key_version).run();
   return json({ ok: true, role: 'client' }, 201, { 'set-cookie': await startSession(env, u.id) });
 }
 
 // ---------- access ----------
-// Private sharing: a shared gallery link opens "Who are you?". A client/host enters name, email and the project's
-// host key; a guest enters name and the guest key. Host keys only work as host keys and guest keys only as guest keys.
-// Each entry is a visitor (cookie `axs`). Every gallery, guest page and photo checks live access: the visitor (or a
-// logged-in account's grant) is not removed, and its key is not turned off, expired or replaced.
-const ACCESS_DAYS = 30;
-async function currentVisitor(req, env) {
-  const toks = (cookie(req, 'axs') || '').split('.').filter((t) => /^[a-f0-9]{48}$/.test(t)).slice(-8);
-  if (!toks.length) return null;
-  const hashes = await Promise.all(toks.map(sha256));
-  const { results } = await env.DB.prepare(
-    `SELECT v.* FROM access_visitors v WHERE v.revoked_at IS NULL AND v.created_at > datetime('now', '-${ACCESS_DAYS} days') AND v.token_hash IN (${hashes.map(() => '?').join(',')})`
-  ).bind(...hashes).all();
-  return results.length ? { visitor: true, id: 0, list: results, name: results[results.length - 1].name, phone: '' } : null;
-}
+// Private sharing: choose a role, sign in, then enter that role's private gallery key.
+// Host and guest keys are never interchangeable. Access belongs to the signed-in account;
+// every gallery, guest page and photo checks that the grant and key remain active.
+// Legacy visitor records remain for audit history, but their cookies no longer authorize access.
 const visitorFor = (user, weddingId) => (user?.list || []).filter((v) => v.wedding_id === weddingId).pop() || null;
 async function accessFor(env, user, w) {
   if (!user) return null;
@@ -514,20 +789,27 @@ async function accessFor(env, user, w) {
   if (ids.length) results = (await env.DB.prepare(`SELECT l.* FROM access_links l WHERE l.wedding_id = ? AND ${live} AND l.id IN (${ids.map(() => '?').join(',')})`).bind(w.id, ...ids).all()).results;
   if (!user.visitor) {
     results = results.concat((await env.DB.prepare(
-      `SELECT l.* FROM access_grants g JOIN access_links l ON l.id = g.link_id WHERE g.user_id = ? AND g.wedding_id = ? AND g.revoked_at IS NULL AND ${live}`
+      `SELECT l.* FROM access_grants g JOIN access_links l ON l.id = g.link_id WHERE g.user_id = ? AND g.wedding_id = ? AND g.revoked_at IS NULL AND g.key_version = l.key_version AND ${live}`
     ).bind(user.id, w.id).all()).results);
   }
   if (!results.length) return null;
-  const a = { owner: false, view: false, download: false, select: false, search: false, client: false, events: new Set() };
-  let all = false;
+  const a = { owner: false, view: false, download: false, select: false, search: false, client: false, scopes: {} };
+  for (const permission of ['view', 'download', 'select', 'search']) a.scopes[permission] = new Set();
   for (const l of results) {
-    a.view ||= !!l.can_view; a.download ||= !!l.can_download; a.select ||= !!l.can_select; a.search ||= !!l.can_search; a.client ||= l.role === 'client';
-    if (l.can_view) { if (!l.event_ids) all = true; else l.event_ids.split(',').forEach((x) => a.events.add(+x)); }
+    a.client ||= l.role === 'client';
+    for (const permission of Object.keys(a.scopes)) {
+      if (!l['can_' + permission]) continue;
+      a[permission] = true;
+      if (!l.event_ids) a.scopes[permission] = null;
+      else if (a.scopes[permission]) l.event_ids.split(',').forEach((x) => a.scopes[permission].add(+x));
+    }
   }
-  if (all) a.events = null;
+  a.events = a.scopes.view;
+  const pack = await packageInfo(env, w.id);
+  a.packageBlocked = !!pack && !pack.active;
   return a;
 }
-const eventOk = (a, eventId) => !a.events || a.events.has(eventId);
+const eventOk = (a, eventId, permission = 'view') => a.owner || (!a.packageBlocked && (a.scopes ? a.scopes[permission] === null || a.scopes[permission]?.has(eventId) : !a.events || a.events.has(eventId)));
 // Every project has two secure keys: one for the client/host and a different one for guests.
 const NEW_KEY = 'upper(hex(randomblob(6)))';
 async function ensureLinks(env, where, ...binds) {
@@ -539,39 +821,42 @@ async function ensureLinks(env, where, ...binds) {
   ]);
 }
 const LINK_KEYS = "(SELECT key FROM access_links l WHERE l.wedding_id = w.id AND l.role = 'client' AND l.revoked_at IS NULL ORDER BY l.id LIMIT 1) AS client_key, (SELECT key FROM access_links l WHERE l.wedding_id = w.id AND l.role = 'guest' AND l.revoked_at IS NULL ORDER BY l.id LIMIT 1) AS guest_key";
-const USED = '((SELECT COUNT(*) FROM access_grants g WHERE g.link_id = l.id) + (SELECT COUNT(*) FROM access_visitors v WHERE v.link_id = l.id))';
+const USED = '((SELECT COUNT(*) FROM access_grants g WHERE g.link_id = l.id AND g.key_version = l.key_version) + (SELECT COUNT(*) FROM access_visitors v WHERE v.link_id = l.id AND v.revoked_at IS NULL))';
 const cleanKey = (k) => String(k || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
 const linkStatus = (l) => (l.revoked_at ? 'revoked' : l.expires_on && l.expires_on < new Date().toISOString().slice(0, 10) ? 'expired' : l.max_uses && l.used >= l.max_uses ? 'full' : 'ok');
 const linkDest = (l) => (l.can_view && (l.gallery_on || !l.can_search) ? '/p/' + l.gallery_token : l.can_search ? '/g/' + l.guest_code : '/p/' + l.gallery_token);
 const STATUS_MSG = { revoked: 'This key was turned off by the photographer.', expired: 'This key has expired.', full: 'This key has reached its limit of people.' };
 // Entry with a key from "Who are you?": role decides which kind of key is accepted.
 async function enterWithKey(req, env) {
+  const user = await currentUser(req, env);
+  need(user, 401, 'Please sign in before entering your gallery key.');
+  need(req.headers.get('origin') === new URL(req.url).origin && req.headers.get('content-type')?.startsWith('application/json'), 403, 'Please enter your key from this website.');
   const b = await body(req);
   const role = b.role === 'client' ? 'client' : b.role === 'guest' ? 'guest' : '';
   need(role, 400, 'Please choose who you are');
-  const name = str(b.name, 80), email = str(b.email, 120).toLowerCase(), key = cleanKey(b.key);
-  need(name, 400, 'Please enter your name');
-  if (role === 'client') need(isEmail(email), 400, 'Please enter a valid email');
+  const key = cleanKey(b.key);
   const label = role === 'client' ? 'host access key' : 'guest access key';
   need(key, 400, `Please enter your ${label}`);
   const l = key.length >= 8 ? await env.DB.prepare(
     `SELECT l.*, w.gallery_token, w.guest_code, w.gallery_on, ${USED} AS used FROM access_links l JOIN weddings w ON w.id = l.wedding_id WHERE l.key = ? AND l.role = ?`
   ).bind(key, role).first() : null;
   need(l, 403, `That ${label} isn’t right. Please check it with your photographer.`);
+  const grant = await env.DB.prepare('SELECT id, revoked_at, key_version FROM access_grants WHERE link_id = ? AND user_id = ?').bind(l.id, user.id).first();
+  need(!grant?.revoked_at, 403, 'Your access was removed. Please contact your photographer.');
   const st = linkStatus(l);
-  need(st === 'ok', 403, STATUS_MSG[st] + ' Please ask your photographer for a new one.');
-  const token = randomHex(24);
-  await env.DB.prepare('INSERT INTO access_visitors (link_id, wedding_id, role, name, email, token_hash) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(l.id, l.wedding_id, role, name, role === 'client' ? email : '', await sha256(token)).run();
-  // A logged-in client account that enters a host key also keeps the access in its account.
-  const user = role === 'client' ? await currentUser(req, env) : null;
-  if (user?.role === 'client') {
-    await env.DB.prepare('INSERT OR IGNORE INTO access_grants (link_id, wedding_id, user_id) VALUES (?, ?, ?)').bind(l.id, l.wedding_id, user.id).run();
-    if (!(await env.DB.prepare('SELECT 1 FROM weddings WHERE client_user_id = ?').bind(user.id).first()))
-      await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ? AND client_user_id IS NULL').bind(user.id, user.email, l.wedding_id).run();
-  }
-  const toks = (cookie(req, 'axs') || '').split('.').filter((t) => /^[a-f0-9]{48}$/.test(t)).slice(-7);
-  return json({ ok: true, dest: linkDest(l) }, 201, { 'set-cookie': `axs=${[...toks, token].join('.')}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ACCESS_DAYS * 86400}` });
+  need(st === 'ok' || (st === 'full' && grant?.key_version === l.key_version), 403, STATUS_MSG[st] + ' Please ask your photographer for a new one.');
+  // Recheck capacity and the exact live key inside the insert, so simultaneous entries cannot exceed max_uses.
+  const joined = await env.DB.prepare(`INSERT INTO access_grants (link_id, wedding_id, user_id, key_version)
+    SELECT l.id, l.wedding_id, ?, l.key_version FROM access_links l
+    WHERE l.id = ? AND l.key = ? AND l.revoked_at IS NULL AND (l.expires_on = '' OR l.expires_on >= date('now'))
+      AND (l.max_uses = 0 OR ${USED} < l.max_uses OR EXISTS (
+        SELECT 1 FROM access_grants g WHERE g.link_id = l.id AND g.user_id = ? AND g.key_version = l.key_version AND g.revoked_at IS NULL))
+    ON CONFLICT(link_id, user_id) DO UPDATE SET key_version = excluded.key_version WHERE access_grants.revoked_at IS NULL`)
+    .bind(user.id, l.id, key, user.id).run();
+  need(joined.meta.changes, 403, 'This key is no longer available or has reached its limit. Please ask your photographer.');
+  if (role === 'client' && user.role === 'client' && !(await env.DB.prepare('SELECT 1 FROM weddings WHERE client_user_id = ?').bind(user.id).first()))
+    await env.DB.prepare('UPDATE weddings SET client_user_id = ?, client_email = ? WHERE id = ? AND client_user_id IS NULL').bind(user.id, user.email, l.wedding_id).run();
+  return json({ ok: true, dest: linkDest(l) }, 201);
 }
 // Photographer: manage a project's access links and the people who joined.
 const LINK_FLAGS = ['can_view', 'can_download', 'can_select', 'can_search'];
@@ -606,23 +891,17 @@ async function createLink(req, env, user, wid) {
   ).bind(wid, key, role, f.label, f.can_view, f.can_download, f.can_select, f.can_search, f.max_uses, f.expires_on, f.event_ids).first();
   return json(l, 201);
 }
-// "Generate Host Key" / "Generate Guest Key": a new secure key for this project and role, saved on the server.
-// The previous key of that role stops working (everyone who used it must enter the new one). Sharing turns on.
+// Sharing reuses the saved role key. Only explicit access-link regeneration
+// replaces a key and ends existing grants.
 async function generateKey(req, env, user, wid) {
   const w = await ownWedding(env, user, wid);
   const b = await body(req);
   const role = b.role === 'client' ? 'client' : b.role === 'guest' ? 'guest' : '';
   need(role, 400, 'Choose host or guest');
   await ensureLinks(env, 'w.id = ?', wid);
-  const l = await env.DB.prepare('SELECT id FROM access_links WHERE wedding_id = ? AND role = ? ORDER BY revoked_at IS NOT NULL, id LIMIT 1').bind(wid, role).first();
-  const key = await freshKey(env);
-  await env.DB.batch([
-    env.DB.prepare("UPDATE access_links SET key = ?, revoked_at = NULL, expires_on = CASE WHEN expires_on != '' AND expires_on < date('now') THEN '' ELSE expires_on END WHERE id = ?").bind(key, l.id),
-    env.DB.prepare("UPDATE access_visitors SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(l.id),
-    env.DB.prepare("UPDATE access_grants SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(l.id),
-    env.DB.prepare('UPDATE weddings SET gallery_on = 1 WHERE id = ?').bind(wid),
-  ]);
-  return json({ key, role, gallery_token: w.gallery_token }, 201);
+  const l = await env.DB.prepare('SELECT id, key FROM access_links WHERE wedding_id = ? AND role = ? ORDER BY revoked_at IS NOT NULL, id LIMIT 1').bind(wid, role).first();
+  await env.DB.prepare('UPDATE weddings SET gallery_on = 1 WHERE id = ?').bind(wid).run();
+  return json({ key: l.key, role, gallery_token: w.gallery_token }, 201);
 }
 async function freshKey(env) {
   let key = randomCode(12);
@@ -636,17 +915,15 @@ async function ownLink(env, user, id) {
   return l;
 }
 async function updateLink(req, env, user, id) {
-  await ownLink(env, user, id);
+  const link = await ownLink(env, user, id);
   const b = await body(req);
   const f = linkFields(b);
   if ('revoked' in b) f.revoked_at = b.revoked ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
   if (b.regenerate) {
     // New key: the old key stops working and everyone who entered with it must enter the new one.
     f.key = await freshKey(env);
-    await env.DB.batch([
-      env.DB.prepare("UPDATE access_visitors SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(id),
-      env.DB.prepare("UPDATE access_grants SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(id),
-    ]);
+    f.key_version = link.key_version + 1;
+    await env.DB.prepare("UPDATE access_visitors SET revoked_at = datetime('now') WHERE link_id = ? AND revoked_at IS NULL").bind(id).run();
   }
   const keys = Object.keys(f);
   if (keys.length) await env.DB.prepare(`UPDATE access_links SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => f[k]), id).run();
@@ -681,6 +958,8 @@ async function clientWedding(env, user) {
   need(user.role === 'client', 403, 'Only the couple can do this');
   const w = await env.DB.prepare('SELECT * FROM weddings WHERE client_user_id = ? ORDER BY id DESC LIMIT 1').bind(user.id).first();
   need(w, 404, 'No wedding is linked to your account yet');
+  const a = await accessFor(env, user, w);
+  need(a?.client && a.view && w.gallery_on, 403, 'Your gallery access is no longer available.');
   return w;
 }
 async function weddingForViewer(env, user, id) {
@@ -709,7 +988,7 @@ async function eventsWithCrew(env, weddingIds) {
 }
 async function photoList(env, weddingId) {
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.event_id, p.width, p.height, p.face_count, p.filename,
+    `SELECT p.id, p.event_id, p.width, p.height, p.face_count, p.filename, p.folder_path,
             EXISTS(SELECT 1 FROM picks k WHERE k.wedding_id = p.wedding_id AND k.photo_id = p.id) AS picked
      FROM photos p WHERE p.wedding_id = ? ORDER BY p.id`
   ).bind(weddingId).all();
@@ -827,16 +1106,14 @@ async function storage(env, user) {
   const { results } = await env.DB.prepare(
     `SELECT w.id, w.couple, w.start_date, w.end_date, w.status,
        (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photos,
-       (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id WHERE p.wedding_id = w.id)
-         + (SELECT COALESCE(SUM(p.full_bytes + p.thumb_bytes),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key != '') AS bytes,
+       (SELECT COUNT(*) FROM gallery_videos v WHERE v.wedding_id = w.id) AS videos,
+       ${projectBytes} AS bytes,
        (SELECT COALESCE(SUM(LENGTH(b.data)),0) FROM photo_blobs b JOIN photos p ON p.id = b.photo_id WHERE p.wedding_id = w.id AND b.kind = 'thumb')
          + (SELECT COALESCE(SUM(p.thumb_bytes),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key != '') AS thumb_bytes
      FROM weddings w WHERE w.studio_id = ? ORDER BY bytes DESC`
   ).bind(user.studio_id).all();
   const u = await uploadsOf(env, user.studio_id);
-  // Room for the plan's stored photos at up to 2 MB each (compressed photos are usually well under 1 MB).
-  const gb = Math.max(u.storage_gb, Math.ceil(u.stored / 500));
-  return json({ weddings: results, quota_bytes: gb * 1024 ** 3, used_bytes: results.reduce((t, w) => t + w.bytes, 0), ...usageJson(u) });
+  return json({ weddings: results, quota_bytes: quotaBytes(u), used_bytes: results.reduce((t, w) => t + w.bytes, 0), ...usageJson(u) });
 }
 
 const WEDDING_FIELDS = ['couple', 'city', 'venue', 'start_date', 'end_date', 'client_name', 'client_phone', 'client_email', 'status'];
@@ -886,8 +1163,11 @@ async function weddingDetail(env, user, id) {
 }
 
 async function updateWedding(req, env, user, id) {
-  await ownWedding(env, user, id);
+  const current = await ownWedding(env, user, id);
   const b = await body(req);
+  const start = 'start_date' in b ? str(b.start_date, 120) : current.start_date;
+  const end = 'end_date' in b ? str(b.end_date, 120) : current.end_date;
+  need(!start || !end || end >= start, 400, 'The last day is before the first day');
   const sets = [], vals = [];
   for (const f of WEDDING_FIELDS) if (f in b) { sets.push(`${f} = ?`); vals.push(str(b[f], 120)); }
   if ('package_amount' in b) { sets.push('package_amount = ?'); vals.push(int(b.package_amount)); }
@@ -917,8 +1197,14 @@ async function updateWedding(req, env, user, id) {
 async function deleteWedding(env, user, id) {
   await ownWedding(env, user, id);
   const db = env.DB;
+  const { results: videoKeys } = await db.prepare('SELECT blob_key FROM gallery_videos WHERE wedding_id = ?').bind(id).all();
+  if (videoKeys.length) {
+    need(s3On(env), 503, 'Cloud storage is not connected.');
+    await s3Delete(env, videoKeys.map(v => v.blob_key));
+  }
   await dropFiles(env, (await db.prepare("SELECT blob_key FROM photos WHERE wedding_id = ? AND blob_key != ''").bind(id).all()).results);
   await db.batch([
+    db.prepare('DELETE FROM gallery_videos WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM photo_blobs WHERE photo_id IN (SELECT id FROM photos WHERE wedding_id = ?)').bind(id),
     db.prepare('UPDATE calendar_items SET wedding_id = NULL WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM faces WHERE wedding_id = ?').bind(id),
@@ -931,6 +1217,8 @@ async function deleteWedding(env, user, id) {
     db.prepare('DELETE FROM events WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM tasks WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM payments WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM package_payments WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM event_packages WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM access_grants WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM access_links WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM access_visitors WHERE wedding_id = ?').bind(id),
@@ -975,6 +1263,7 @@ async function updateEvent(req, env, user, id) {
 }
 async function deleteEvent(env, user, id) {
   await ownEvent(env, user, id);
+  need(!await env.DB.prepare('SELECT id FROM gallery_videos WHERE event_id = ? LIMIT 1').bind(id).first(), 409, 'Move or remove the videos in this section before deleting it.');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM event_crew WHERE event_id = ?').bind(id),
     env.DB.prepare('UPDATE photos SET event_id = NULL WHERE event_id = ?').bind(id),
@@ -1063,16 +1352,71 @@ async function updatePayment(req, env, user, id) {
   return json({ ok: true });
 }
 
-async function uploadPhoto(req, env, user, wid) {
+// The browser uploads JPEGs after compression; never trust a file's name, MIME type or claimed dimensions.
+function jpegDimensions(buffer) {
+  const bytes = new Uint8Array(buffer), view = new DataView(buffer);
+  need(bytes.length >= 12 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9, 400, 'Please upload a valid JPEG photo.');
+  let offset = 2, dimensions;
+  while (offset + 3 < bytes.length) {
+    need(bytes[offset++] === 0xff, 400, 'Please upload a valid JPEG photo.');
+    while (bytes[offset] === 0xff) offset++;
+    const marker = bytes[offset++];
+    if (marker === 0xda) { need(dimensions, 400, 'Please upload a valid JPEG photo.'); return dimensions; }
+    need(marker !== 0xd9 && offset + 2 <= bytes.length, 400, 'Please upload a valid JPEG photo.');
+    const length = view.getUint16(offset);
+    need(length >= 2 && offset + length <= bytes.length - 2, 400, 'Please upload a valid JPEG photo.');
+    if ([0xc0, 0xc1, 0xc2].includes(marker)) {
+      need(length >= 8, 400, 'Please upload a valid JPEG photo.');
+      const height = view.getUint16(offset + 3), width = view.getUint16(offset + 5);
+      need(width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 40_000_000, 400, 'Photo dimensions are too large or invalid.');
+      dimensions = { width, height };
+    }
+    offset += length;
+  }
+  throw new HttpError(400, 'Please upload a valid JPEG photo.');
+}
+async function uploadPhoto(req, env, user, wid, original = false) {
   const w = await ownWedding(env, user, wid);
-  const form = await req.formData();
+  const pack = await packageInfo(env, wid);
+  if (pack) {
+    need(pack.active, 403, 'Confirm the one-time package payment before uploading.');
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM photos WHERE wedding_id = ?').bind(wid).first();
+    need(count.n < pack.photo_limit, 403, 'This event has reached its package photo allowance.');
+  }
+  const maxBytes = original && s3On(env) ? 35 * 1024 * 1024 : MAX_FULL_BYTES;
+  need(Number(req.headers.get('content-length') || 0) <= maxBytes + 450_000, 413, 'Photo is too large for the configured storage');
+  let form;
+  try { form = await req.formData(); } catch { throw new HttpError(400, 'Please upload a photo using the upload form.'); }
+  form.delete('_import_path');
   const full = form.get('full'), thumb = form.get('thumb');
-  need(full && thumb && typeof full !== 'string', 400, 'Missing photo');
+  need(full && thumb && typeof full.arrayBuffer === 'function' && typeof thumb.arrayBuffer === 'function', 400, 'Missing photo');
+  need(full.size <= maxBytes && thumb.size <= 400_000, 413, 'Photo is too large for the configured storage');
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
-  need(fullBuf.byteLength <= MAX_FULL_BYTES && thumbBuf.byteLength <= 400_000, 413, 'Photo is too large');
-  // Use one upload and check room to store it, in one atomic step (parallel uploads can't go over either limit).
-  // Given back only if saving fails.
-  const u = await uploadsOf(env, w.studio_id);
+  const dimensions = jpegDimensions(fullBuf);
+  jpegDimensions(thumbBuf);
+  form.set('width', String(dimensions.width)); form.set('height', String(dimensions.height));
+  if (original) {
+    const path = String(form.get('folder_path') || '');
+    need(path.length <= 500 && !/[\\\\\x00-\x1f]/.test(path) && (!path || path.split('/').every(p => p && p !== '.' && p !== '..')), 400, 'Invalid folder path');
+    const filename = String(form.get('filename') || '');
+    need(filename.length <= 255 && filename && !/[\\/\\\\\x00-\x1f]/.test(filename), 400, 'Invalid filename');
+    const duplicate = await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ? AND folder_path = ? AND filename = ? AND full_bytes = ?').bind(wid,path,filename,fullBuf.byteLength).first();
+    if (duplicate) {
+      const old = await photoFile(env, duplicate.id, 'full');
+      if (old && hex(await crypto.subtle.digest('SHA-256', await new Response(old).arrayBuffer())) === hex(await crypto.subtle.digest('SHA-256', fullBuf))) return json({ id:duplicate.id, duplicate:true });
+    }
+    form.set('_import_path', path);
+  }
+  const hold = await reserveMedia(env, w.studio_id, fullBuf.byteLength + thumbBuf.byteLength);
+  let saved = false;
+  try {
+    const result = await savePhoto(env, w, wid, form, fullBuf, thumbBuf, hold.slot, hold.stored);
+    saved = true;
+    return result;
+  } finally { await releaseMedia(env, hold, saved); }
+}
+async function reserveMedia(env, studioId, bytes) {
+  const u = await uploadsOf(env, studioId);
   const n = (x) => x.toLocaleString('en-IN');
   need(u.storedLeft > 0, 403, u.plan === 'free'
     ? `Your free plan stores up to ${n(u.stored)} photos. Upgrade to upload more.`
@@ -1080,26 +1424,37 @@ async function uploadPhoto(req, env, user, wid) {
   const counter = u.lifetime ? 'uploads_used' : 'period_uploads';
   const slot = randomHex(16), now = Date.now();
   const reserved = await env.DB.batch([
-    env.DB.prepare(`INSERT INTO upload_slots (token, studio_id, expires_at)
-      SELECT ?, id, ? FROM studios WHERE id = ? AND ${counter} < ?
-      AND ${STORED_SQL} + (SELECT COUNT(*) FROM upload_slots WHERE studio_id = ? AND expires_at > ?) < ?`)
-      .bind(slot, now + 600_000, w.studio_id, u.uploads, w.studio_id, w.studio_id, now, u.stored),
+    env.DB.prepare(`INSERT INTO upload_slots (token, studio_id, expires_at, bytes)
+      SELECT ?, id, ?, ? FROM studios WHERE id = ? AND ${counter} < ?
+      AND ${STORED_SQL} + (SELECT COUNT(*) FROM upload_slots WHERE studio_id = studios.id AND expires_at > ?) < ?
+      AND ${mediaBytes} + (SELECT COALESCE(SUM(bytes),0) FROM upload_slots WHERE studio_id = studios.id AND expires_at > ?) + ? <= ?`)
+      .bind(slot, now + 600_000, bytes, studioId, u.uploads, studioId, now, u.stored, now, bytes, quotaBytes(u)),
     env.DB.prepare(`UPDATE studios SET uploads_used = uploads_used + 1, period_uploads = period_uploads + ${u.lifetime ? 0 : 1}
-      WHERE id = ? AND changes() = 1`).bind(w.studio_id),
+      WHERE id = ? AND changes() = 1`).bind(studioId),
   ]);
   if (!reserved[0].meta.changes) {
-    const current = await uploadsOf(env, w.studio_id);
-    if (current.uploadsLeft > 0) throw new HttpError(403, 'Photo storage is full or other uploads are still finishing. Wait for them to finish, delete photos or upgrade.');
+    const current = await uploadsOf(env, studioId);
+    if (current.uploadsLeft > 0) throw new HttpError(403, 'Storage is full or other uploads are still finishing. Wait, delete media or upgrade.');
     throw new HttpError(403, u.lifetime
       ? `You have used all ${n(u.uploads)} free photo uploads. Upgrade to upload more.`
       : `You have used all ${n(u.uploads)} photo uploads for this billing period. They renew on ${nextDay(u.period_end)}; upgrade to upload more now.`);
   }
-  try { return await savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, u.stored); }
-  catch (e) { await env.DB.prepare(`UPDATE studios SET uploads_used = MAX(0, uploads_used - 1), period_uploads = MAX(0, period_uploads - ${u.lifetime ? 0 : 1}) WHERE id = ?`).bind(w.studio_id).run(); throw e; }
-  finally { await env.DB.prepare('DELETE FROM upload_slots WHERE token = ? OR expires_at <= ?').bind(slot, Date.now()).run(); }
+  return { slot, studioId, lifetime: u.lifetime, stored: u.stored };
+}
+async function releaseMedia(env, hold, saved) {
+  await env.DB.batch([
+    ...(!saved ? [env.DB.prepare(`UPDATE studios SET uploads_used = MAX(0, uploads_used - 1), period_uploads = MAX(0, period_uploads - ${hold.lifetime ? 0 : 1}) WHERE id = ?`).bind(hold.studioId)] : []),
+    env.DB.prepare('DELETE FROM upload_slots WHERE token = ? OR expires_at <= ?').bind(hold.slot, Date.now()),
+  ]);
 }
 async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit) {
   let eventId = int(form.get('event_id')) || null;
+  const folderPath = form.get('_import_path') || '';
+  if (folderPath) {
+    let event = await env.DB.prepare('SELECT id FROM events WHERE wedding_id = ? AND name = ?').bind(wid,folderPath).first();
+    if (!event) event = await env.DB.prepare('INSERT INTO events (wedding_id, name) VALUES (?, ?) RETURNING id').bind(wid,folderPath).first();
+    eventId = event.id;
+  }
   if (eventId) {
     const ok = await env.DB.prepare('SELECT 1 FROM events WHERE id = ? AND wedding_id = ?').bind(eventId, wid).first();
     if (!ok) eventId = null;
@@ -1117,10 +1472,13 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
     if (failed) throw failed.reason;
   }
   // A slow/abandoned upload must not consume an expired reservation or exceed active storage.
-  p = await env.DB.prepare(`INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM upload_slots WHERE token = ? AND expires_at > ?)
-      AND ${STORED_SQL} < ? RETURNING id`)
-    .bind(wid, eventId, str(form.get('filename'), 120), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength, slot, Date.now(), w.studio_id, storedLimit).first();
+  p = await env.DB.prepare(`INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes, folder_path)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM upload_slots WHERE token = ? AND expires_at > ?)
+      AND ${STORED_SQL} < ?
+      AND NOT EXISTS (SELECT 1 FROM event_packages ep WHERE ep.wedding_id = ? AND
+        (ep.expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now') OR
+         (SELECT COUNT(*) FROM photos WHERE wedding_id = ep.wedding_id) >= ep.photo_limit)) RETURNING id`)
+    .bind(wid, eventId, str(form.get('filename'), 255), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength, folderPath, slot, Date.now(), w.studio_id, storedLimit, wid).first();
   need(p, 409, 'This upload could not reserve photo storage. Please try again.');
   const rows = [
     ...(key ? [] : [
@@ -1142,6 +1500,22 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
     if (key) await s3Delete(env, [`${key}-full.jpg`, `${key}-thumb.jpg`]).catch((err) => console.error('upload cleanup failed', err));
     throw e;
   }
+}
+async function indexPhotoFaces(req, env, user, id) {
+  requirePhotographer(user);
+  const p = await env.DB.prepare('SELECT p.id, p.wedding_id FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE p.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
+  need(p, 404, 'Photo not found');
+  const b = await body(req);
+  need(Array.isArray(b.faces) && b.faces.length <= 60, 400, 'Invalid face codes');
+  const faces = b.faces.map(b64ToDescriptor);
+  need(faces.every(d => new Float32Array(d.buffer).every(Number.isFinite)), 400, 'Invalid face codes');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM faces WHERE photo_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM guest_matches WHERE photo_id = ?').bind(id),
+    ...faces.map(d => env.DB.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(id, p.wedding_id, d.buffer)),
+    env.DB.prepare('UPDATE photos SET face_count = ? WHERE id = ?').bind(faces.length, id),
+  ]);
+  return json({ ok: true, faces: faces.length });
 }
 async function deletePhoto(env, user, id) {
   requirePhotographer(user);
@@ -1173,15 +1547,16 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   need(a, 403, 'Not allowed');
   const dl = !!url.searchParams.get('download');
   let ok = a.owner, canDl = a.owner;
-  if (!ok && a.view && p.gallery_on && (eventOk(a, p.event_id) || (kind === 'thumb' && p.id === p.cover_photo_id))) { ok = eventOk(a, p.event_id) || !dl; canDl = a.download && !!p.gallery_download && eventOk(a, p.event_id); }
-  if ((!ok || (dl && !canDl)) && a.search) {
+  if (!ok && a.view && p.gallery_on && eventOk(a, p.event_id)) { ok = true; canDl = a.download && !!p.gallery_download && eventOk(a, p.event_id, 'download'); }
+  if ((!ok || (dl && !canDl)) && a.search && eventOk(a, p.event_id, 'search')) {
     const g = await guestFor(env, user, { id: p.wedding_id });
     const m = g && (await env.DB.prepare('SELECT 1 FROM guest_matches WHERE guest_id = ? AND photo_id = ?').bind(g.id, id).first());
-    if (m) { ok = true; canDl = canDl || (a.download && !!p.guest_download); }
+    if (m) { ok = true; canDl = canDl || (a.download && !!p.guest_download && eventOk(a, p.event_id, 'download')); }
   }
   need(ok, 403, 'Not allowed');
   if (dl) need(canDl, 403, 'Downloads are turned off for this gallery');
-  const file = await photoFile(env, id, kind);
+  // Viewing is not permission to retrieve the clean original when downloads are disabled.
+  const file = await photoFile(env, id, kind === 'full' && !a.owner && !canDl ? 'thumb' : kind);
   need(file, 404, 'Not found');
   // Older photos still in the database move to the cloud bucket in the background (not the demo's samples).
   if (!p.blob_key && !p.demo && s3On(env) && ctx) ctx.waitUntil(moveToCloud(env, id, p.studio_id, p.wedding_id).catch((e) => console.error('move to cloud', id, e)));
@@ -1229,19 +1604,23 @@ async function galleryView(env, user, token) {
   need(a.owner || a.view, 403, a.search ? 'Find your photos with a selfie instead' : "You don't have access to this gallery yet");
   need(a.owner || w.gallery_on, 404, 'This gallery is not shared yet');
   const client = !a.owner && a.select;
-  const picks = client ? (await env.DB.prepare('SELECT photo_id FROM picks WHERE wedding_id = ?').bind(w.id).all()).results.map((r) => r.photo_id) : [];
+  const picks = client ? (await env.DB.prepare('SELECT k.photo_id, p.event_id FROM picks k JOIN photos p ON p.id = k.photo_id WHERE k.wedding_id = ?').bind(w.id).all()).results.filter((r) => eventOk(a, r.event_id, 'select')).map((r) => r.photo_id) : [];
   const { results: all } = await env.DB.prepare('SELECT id, event_id, width, height FROM photos WHERE wedding_id = ? ORDER BY event_id IS NULL, id').bind(w.id).all();
   const photos = all.filter((p) => eventOk(a, p.event_id));
   const { results: events } = await env.DB.prepare('SELECT id, name, date FROM events WHERE wedding_id = ? ORDER BY date, time, id').bind(w.id).all();
-  const used = new Set(photos.map((p) => p.event_id));
-  const coverId = w.cover_photo_id && all.some((p) => p.id === w.cover_photo_id) ? w.cover_photo_id : photos[0]?.id || null;
+  const videos = (await videosFor(env, w.id)).filter(v => eventOk(a, v.event_id)).map(v => ({ ...v, download: a.owner || (!!w.gallery_download && a.download && eventOk(a, v.event_id, 'download')) }));
+  const used = new Set([...photos, ...videos].map((p) => p.event_id));
+  const coverId = w.cover_photo_id && photos.some((p) => p.id === w.cover_photo_id) ? w.cover_photo_id : photos[0]?.id || null;
   return json({
+    package: (a.owner || a.client) ? await packageInfo(env, w.id) : null,
+    wedding_id: (a.owner || a.client) ? w.id : null,
+    host: !!a.client, upi_id: a.client ? (await env.DB.prepare('SELECT upi_id FROM studios WHERE id = ?').bind(w.studio_id).first())?.upi_id : '',
     title: w.gallery_title || w.couple, subtitle: w.gallery_subtitle, couple: w.couple, start_date: w.start_date, end_date: w.end_date, city: w.city,
     studio: w.studio, studio_website: w.studio_website, style: w.gallery_style, focus: w.gallery_focus, cover: w.gallery_cover, font: w.gallery_font, size: w.gallery_size, gap: w.gallery_gap, layout: w.gallery_layout, corner: w.gallery_corner, kind: w.kind,
     ...wmInfo(w),
     download: !!w.gallery_download && (a.owner || a.download),
     cover_id: coverId, shared: !!w.gallery_on, preview: a.owner && !w.gallery_on,
-    sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos,
+    sections: events.filter((e) => used.has(e.id)).map((e) => ({ id: e.id, name: e.name })), photos, videos,
     client, picks, picks_sent: client ? !!w.picks_submitted_at : false, guest_link: !a.owner && a.search ? '/g/' + w.guest_code : '',
   });
 }
@@ -1255,7 +1634,7 @@ async function gallerySendPicks(req, env, user, token) {
   need(a && !a.owner && a.select && w.gallery_on, 403, 'Only the client can send favourites');
   need(!w.picks_submitted_at, 409, 'Your favourites were already sent');
   const { results } = await env.DB.prepare('SELECT id, event_id FROM photos WHERE wedding_id = ?').bind(w.id).all();
-  const valid = new Set(results.filter((r) => eventOk(a, r.event_id)).map((r) => r.id));
+  const valid = new Set(results.filter((r) => eventOk(a, r.event_id, 'select')).map((r) => r.id));
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number))].filter((id) => valid.has(id));
   need(ids.length > 0, 400, 'Tap the heart on at least one photo first');
   await env.DB.batch([
@@ -1278,23 +1657,26 @@ async function clientHome(env, user) {
     // Galleries this person was given access to (clients/hosts and guests who joined by link).
     const { results: links } = await env.DB.prepare(
       `SELECT l.*, w.gallery_token, w.guest_code, w.gallery_on FROM access_grants g JOIN access_links l ON l.id = g.link_id JOIN weddings w ON w.id = g.wedding_id
-       WHERE g.user_id = ? AND g.revoked_at IS NULL AND l.revoked_at IS NULL AND (l.expires_on = '' OR l.expires_on >= date('now')) ORDER BY g.id DESC`
+       WHERE g.user_id = ? AND g.revoked_at IS NULL AND g.key_version = l.key_version AND l.revoked_at IS NULL AND (l.expires_on = '' OR l.expires_on >= date('now')) ORDER BY g.id DESC`
     ).bind(user.id).all();
     return json({ wedding: null, profile: profile || null, access: links.map((l) => ({ dest: linkDest(l) })) });
   }
   const w = await clientWedding(env, user);
   const studio = await env.DB.prepare('SELECT name, phone, upi_id FROM studios WHERE id = ?').bind(w.studio_id).first();
-  const events = await eventsWithCrew(env, [w.id]);
+  const a = await accessFor(env, user, w);
+  const events = (await eventsWithCrew(env, [w.id])).filter((e) => eventOk(a, e.id));
   const { results: payments } = await env.DB.prepare('SELECT * FROM payments WHERE wedding_id = ? ORDER BY due_date, id').bind(w.id).all();
-  const photos = await photoList(env, w.id);
+  const photos = (await photoList(env, w.id)).filter((p) => eventOk(a, p.event_id));
   const { invite_token, ...safe } = w;
   return json({ wedding: safe, studio, events, payments, photos });
 }
 async function togglePick(req, env, user, photoId) {
   const w = await clientWedding(env, user);
   need(!w.picks_submitted_at, 409, 'Your picks were already sent to the studio');
-  const p = await env.DB.prepare('SELECT id FROM photos WHERE id = ? AND wedding_id = ?').bind(photoId, w.id).first();
-  need(p, 404, 'Photo not found');
+  const a = await accessFor(env, user, w);
+  need(a?.select, 403, 'Selections are not part of your access.');
+  const p = await env.DB.prepare('SELECT id, event_id FROM photos WHERE id = ? AND wedding_id = ?').bind(photoId, w.id).first();
+  need(p && eventOk(a, p.event_id, 'select'), 404, 'Photo not found');
   const b = await body(req);
   if (b.picked) await env.DB.prepare('INSERT OR IGNORE INTO picks (wedding_id, photo_id) VALUES (?, ?)').bind(w.id, photoId).run();
   else await env.DB.prepare('DELETE FROM picks WHERE wedding_id = ? AND photo_id = ?').bind(w.id, photoId).run();
@@ -1303,6 +1685,8 @@ async function togglePick(req, env, user, photoId) {
 }
 async function submitPicks(env, user) {
   const w = await clientWedding(env, user);
+  const a = await accessFor(env, user, w);
+  need(a?.select, 403, 'Selections are not part of your access.');
   need(!w.picks_submitted_at, 409, 'Your picks were already sent');
   const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM picks WHERE wedding_id = ?').bind(w.id).first()).n;
   need(n > 0, 400, 'Pick at least one photo first');
@@ -1350,14 +1734,15 @@ async function guestInfo(env, user, code) {
     gallery_link: a.view && w.gallery_on ? gallery_link : '' });
 }
 async function guestCover(env, user, code) {
-  const { w } = await guestAccess(env, user, code);
-  const pid = w.cover_photo_id || (await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ? ORDER BY id LIMIT 1').bind(w.id).first())?.id;
+  const { w, a } = await guestAccess(env, user, code);
+  const { results: candidates } = await env.DB.prepare('SELECT id, event_id FROM photos WHERE wedding_id = ? ORDER BY id = ? DESC, id').bind(w.id, w.cover_photo_id || 0).all();
+  const pid = candidates.find((p) => (a.view && eventOk(a, p.event_id)) || (a.search && eventOk(a, p.event_id, 'search')))?.id;
   need(pid, 404, 'No cover');
   const file = await photoFile(env, pid, 'thumb');
   need(file, 404, 'No cover');
   return new Response(file, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' } });
 }
-async function refreshMatches(env, guest) {
+async function refreshMatches(env, guest, access) {
   const { results: mine } = await env.DB.prepare('SELECT descriptor FROM guest_faces WHERE guest_id = ?').bind(guest.id).all();
   const targets = mine.map((m) => asFloats(m.descriptor));
   const { results: faces } = await env.DB.prepare('SELECT photo_id, descriptor FROM faces WHERE wedding_id = ?').bind(guest.wedding_id).all();
@@ -1373,7 +1758,7 @@ async function refreshMatches(env, guest) {
     `SELECT p.id, p.event_id, p.width, p.height, e.name AS event_name FROM guest_matches m JOIN photos p ON p.id = m.photo_id
      LEFT JOIN events e ON e.id = p.event_id WHERE m.guest_id = ? ORDER BY p.id`
   ).bind(guest.id).all();
-  return results;
+  return results.filter((p) => eventOk(access, p.event_id, 'search'));
 }
 async function guestSearch(req, env, user, code) {
   const { w, a } = await guestAccess(env, user, code);
@@ -1390,17 +1775,22 @@ async function guestSearch(req, env, user, code) {
       .bind(w.id, v ? null : user.id, v ? v.id : null, await sha256(randomHex(24)), str(b.name, 60) || user.name, str(b.phone, 20) || user.phone || '').first();
   }
   await env.DB.prepare("UPDATE guests SET consent_at = datetime('now') WHERE id = ?").bind(guest.id).run();
-  const count = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(guest.id).first()).n;
-  need(count < 8, 400, 'You can add up to 8 people');
-  await env.DB.prepare('INSERT INTO guest_faces (guest_id, label, descriptor) VALUES (?, ?, ?)').bind(guest.id, str(b.label, 30) || 'me', desc.buffer).run();
-  const photos = await refreshMatches(env, guest);
+  const replace = b.replace === true;
+  const count = replace ? 0 : (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(guest.id).first()).n;
+  need(count < 8, 400, 'You can add up to 8 people. Take a new selfie to start over.');
+  await env.DB.batch([
+    ...(replace ? [env.DB.prepare('DELETE FROM guest_faces WHERE guest_id = ?').bind(guest.id), env.DB.prepare('DELETE FROM guest_matches WHERE guest_id = ?').bind(guest.id)] : []),
+    env.DB.prepare('INSERT INTO guest_faces (guest_id, label, descriptor) VALUES (?, ?, ?)').bind(guest.id, str(b.label, 30) || 'me', desc.buffer),
+  ]);
+  const photos = await refreshMatches(env, guest, a);
   return json({ token: 'account', photos, people: count + 1 });
 }
 async function guestMe(env, user, code) {
-  const { w } = await guestAccess(env, user, code);
+  const { w, a } = await guestAccess(env, user, code);
+  need(a.search && w.guest_search, 403, 'Photo search is not part of your access.');
   const g = await guestFor(env, user, w);
   need(g, 404, 'No selfie yet');
-  const photos = await refreshMatches(env, g);
+  const photos = await refreshMatches(env, g, a);
   const people = (await env.DB.prepare('SELECT COUNT(*) AS n FROM guest_faces WHERE guest_id = ?').bind(g.id).first()).n;
   need(people > 0, 404, 'No selfie yet');
   return json({ photos, people, name: g.name });
@@ -1429,14 +1819,18 @@ async function guestDownloaded(req, env, user, code) {
 async function api(req, env, url, ctx) {
   const p = url.pathname.replace(/^\/api/, '');
   const m = req.method;
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(m)) requireAuthOrigin(req, false);
   const user = await currentUser(req, env);
-  // Who is looking at a gallery, guest page or photo: a logged-in account, or a visitor who entered a key.
-  const gallery = /^\/(photos\/\d+\/(full|thumb)|gallery\/|g\/)/.test(p);
-  const visitor = gallery && user?.role !== 'photographer' ? await currentVisitor(req, env) : null;
-  const viewer = user ? { ...user, list: visitor?.list || [] } : visitor;
+  // Every viewer signs in. Old browser-only visitor cookies never authorize another account.
+  const viewer = user;
   let r;
   const id = (re) => ((r = p.match(re)) ? parseInt(r[1], 10) : null);
 
+  if (p === '/auth/google/config' && m === 'GET') {
+    const nonce = randomHex(24);
+    return json({ client_id: googleClientId(env), nonce }, 200, { 'cache-control': 'no-store', 'set-cookie': googleNonceCookie(nonce) });
+  }
+  if (p === '/auth/google' && m === 'POST') return googleLogin(req, env);
   if (p === '/signup' && m === 'POST') return signup(req, env);
   if (p === '/sales' && m === 'POST') { const b = await body(req); need(str(b.name) && str(b.contact), 400, 'Please add your name and email or phone.');
     await env.DB.prepare('INSERT INTO sales_requests (name, contact, company, message) VALUES (?, ?, ?, ?)').bind(str(b.name, 80), str(b.contact, 120), str(b.company, 120), str(b.message, 2000)).run(); return json({ ok: true }); }
@@ -1452,6 +1846,13 @@ async function api(req, env, url, ctx) {
     if (m === 'POST') return acceptInvite(req, env, r[1]);
   }
 
+  const videoResponse = await videoRoute(req, env, user, url, p, { need, json, ownWedding, accessFor, eventOk, packageInfo, body, s3On, s3, reserve: reserveMedia, release: releaseMedia, randomHex });
+  if (videoResponse) return videoResponse;
+  const packageResponse = await packageRoute(req, env, user, p, { need, json, ownWedding, accessFor, body });
+  if (packageResponse) return packageResponse;
+  const toolResponse = await toolsRoute(req, env, user, p, { json, need, requirePhotographer, randomHex });
+  if (toolResponse) return toolResponse;
+  if ((r = p.match(/^\/weddings\/(\d+)\/imports$/)) && m === 'POST') return uploadPhoto(req, env, user, +r[1], true);
   if (p === '/overview' && m === 'GET') return overview(env, user);
   if (p === '/studio' && m === 'PATCH') return updateStudio(req, env, user);
   if (p === '/account' && m === 'PATCH') return updateAccount(req, env, user);
@@ -1478,7 +1879,7 @@ async function api(req, env, url, ctx) {
     if (what === 'tasks' && m === 'POST') return createTask(req, env, user, wid);
     if (what === 'payments' && m === 'POST') return createPayment(req, env, user, wid);
     if (what === 'photos' && m === 'POST') return uploadPhoto(req, env, user, wid);
-    if (what === 'photos' && m === 'GET') { await weddingForViewer(env, user, wid); return json(await photoList(env, wid)); }
+    if (what === 'photos' && m === 'GET') { const w = await weddingForViewer(env, user, wid); const a = await accessFor(env, user, w); return json((await photoList(env, wid)).filter((p) => eventOk(a, p.event_id))); }
     if (what === 'reopen-picks' && m === 'POST') return reopenPicks(env, user, wid);
   }
   if ((r = p.match(/^\/events\/(\d+)$/))) {
@@ -1496,6 +1897,7 @@ async function api(req, env, url, ctx) {
     if (m === 'PATCH') return updatePayment(req, env, user, +r[1]);
     if (m === 'DELETE') { await ownPayment(env, user, +r[1]); await env.DB.prepare('DELETE FROM payments WHERE id = ?').bind(+r[1]).run(); return json({ ok: true }); }
   }
+  if ((r = p.match(/^\/photos\/(\d+)\/faces$/)) && m === 'POST') return indexPhotoFaces(req, env, user, +r[1]);
   if ((r = p.match(/^\/photos\/(\d+)$/)) && m === 'DELETE') return deletePhoto(env, user, +r[1]);
   if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, viewer, +r[1], r[2], url, ctx);
 
@@ -1527,22 +1929,52 @@ async function api(req, env, url, ctx) {
   return fail(404, 'Not found');
 }
 
+const RELEASE_ID = typeof __PIKSNIC_BUILD_ID__ === 'string' ? __PIKSNIC_BUILD_ID__ : 'development';
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
+      let response;
       try {
+        if (url.pathname === '/api/version' && ['GET', 'HEAD'].includes(req.method)) {
+          return json(req.method === 'HEAD' ? null : { release: RELEASE_ID }, 200, { 'cache-control': 'private, no-store, max-age=0', 'cdn-cache-control': 'no-store', 'x-piksnic-release': RELEASE_ID });
+        }
         ctx?.waitUntil(sweepPhotos(env).catch((e) => console.error('photo sweep', e)));
-        return await api(req, env, url, ctx);
+        response = await api(req, env, url, ctx);
       } catch (e) {
-        if (e instanceof HttpError) return fail(e.status, e.message);
-        console.error(e);
-        return fail(500, 'Something went wrong. Please try again.');
+        if (e instanceof HttpError) response = fail(e.status, e.message);
+        else { console.error(e); response = fail(500, 'Something went wrong. Please try again.'); }
       }
+      const headers = new Headers(response.headers);
+      const immutable = response.status === 200 && headers.get('x-piksnic-cache') === 'immutable';
+      headers.delete('x-piksnic-cache');
+      headers.set('Cache-Control', immutable ? 'private, max-age=31536000, immutable' : 'private, no-store, max-age=0');
+      headers.set('CDN-Cache-Control', 'no-store');
+      headers.set('X-Piksnic-Release', RELEASE_ID);
+      headers.set('X-Content-Type-Options', 'nosniff');
+      return new Response(response.body, { status: response.status, headers });
     }
-    const res = await env.ASSETS.fetch(req);
+    let res = await env.ASSETS.fetch(req);
     if (res.status === 404 && req.method === 'GET' && !url.pathname.includes('.')) {
-      return env.ASSETS.fetch(new Request(new URL('/', url), req));
+      res = await env.ASSETS.fetch(new Request(new URL('/', url), req));
+    }
+    // Missing hashed assets must never be answered with the SPA's HTML shell.
+    if (url.pathname.startsWith('/assets/') && (!res.ok || res.headers.get('content-type')?.includes('text/html'))) {
+      return new Response('Asset not found', { status: 404, headers: { 'cache-control': 'no-store', 'content-type': 'text/plain', 'x-content-type-options': 'nosniff' } });
+    }
+    // Keep the Google popup connected to its opener on browsers without FedCM.
+    if (res.headers.get('content-type')?.includes('text/html')) {
+      const headers = new Headers(res.headers);
+      headers.set('Cache-Control', 'no-store, max-age=0');
+      headers.set('CDN-Cache-Control', 'no-store');
+      headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+      headers.set('X-Piksnic-Release', RELEASE_ID);
+      headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+      headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      if (/^\/(?:studio|couple|signup|login|p|g|a|invite|find|prototype)(?:\/|\.|$)/.test(url.pathname)) headers.set('X-Robots-Tag', 'noindex, noarchive');
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
     return res;
   },

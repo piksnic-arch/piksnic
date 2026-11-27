@@ -1,16 +1,6 @@
-// Public pages: the landing page with "Get started", and "Find your wedding photos" for guests.
+// Public pages: the landing page, and "Find your wedding photos" for guests.
 import { api, toast, logoHtml, modal } from '../ui.js';
-import { go, loadSession } from '../main.js';
 import { FREE, PAID, ENTERPRISE } from '../plans.js';
-
-// Sample testimonials (placeholders until real customer quotes are in)
-const REVIEWS = [
-  { i: 'RM', c: 'a1', n: 'Rohit Mehta', w: 'Weddings, Jaipur', s: 5, q: 'I share one QR code at the reception and every guest finds their own photos. No more evenings spent on WhatsApp.' },
-  { i: 'SI', c: 'a2', n: 'Sneha Iyer', w: 'Portraits, Bengaluru', s: 5, q: 'The gallery looks clean and expensive. Clients heart their favourites and I get the list straight away.' },
-  { i: 'AK', c: 'a3', n: 'Arjun Kapoor', w: 'Events, Mumbai', s: 5, q: 'At a 300-person offsite, face recognition picked people out even in group shots. The organisers were surprised.' },
-  { i: 'NV', c: 'a4', n: 'Nikita Verma', w: 'Families, Pune', s: 4, q: 'Simple enough that my parents can use it. I’d love a few more cover layouts, but sharing just works.' },
-  { i: 'KD', c: 'a5', n: 'Karan Desai', w: 'Studio, Ahmedabad', s: 5, q: 'Tasks, editing progress and client picks in one place. Our team finally stopped asking what’s pending.' },
-];
 
 // shared: opened from a shared gallery link without access yet: same page, one "Start Here" button → "Who are you?".
 export function landing(app, session, shared = false) {
@@ -45,9 +35,9 @@ export function landing(app, session, shared = false) {
     stored: inr(p[b].stored), uploads: inr(p[b].uploads), period: b === 'monthly' ? 'month' : 'year' });
   const paid = (p) => { const m = billOf(p, 'monthly'), y = billOf(p, 'yearly');
     return `<div class="lx-cell lx-plan lx-card ${p.popular ? 'on' : ''}" data-plan="${p.id}" data-m='${JSON.stringify(m)}' data-y='${JSON.stringify(y)}'>${corners}
-      <h3>${p.name}${p.popular ? '<span class="lx-pop">Most popular</span>' : ''}</h3><p class="lx-desc">${p.desc}</p>
+      <h3>${p.name}${p.popular ? '<span class="lx-pop">Recommended</span>' : ''}</h3><p class="lx-desc">${p.desc}</p>
       <p class="lx-price"><span data-v="price">${m.price}</span><small><span data-v="per">${m.per}</span> + GST</small></p><p class="lx-billed" data-v="billed">${m.billed}</p>
-      <p class="lx-lim"><b>Store up to <span data-v="stored">${m.stored}</span> photos</b><span>Upload and reuse up to <span data-v="uploads">${m.uploads}</span> photos a <span data-v="period">${m.period}</span></span></p>
+      <p class="lx-lim"><b>Store up to <span data-v="stored">${m.stored}</span> photos</b><span>Upload up to <span data-v="uploads">${m.uploads}</span> photos a <span data-v="period">${m.period}</span></span></p>
       <ul class="lx-feat">${p.features.map(feat).join('')}</ul>
       <a class="lx-btn ${p.popular ? 'dark' : 'glass'}" href="/signup?as=photographer" data-link>${p.cta}</a></div>`; };
   app.innerHTML = `
@@ -57,7 +47,7 @@ export function landing(app, session, shared = false) {
       <a class="lx-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
       <nav class="lx-nav" aria-label="Menu">
         <a href="/" data-link class="on">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find photos</a>
-        ${dash ? `<a class="lx-cta" href="${dash}" data-link>Open dashboard</a>` : `<a href="/login" data-link>Log in</a><a class="lx-cta" href="/signup" data-link>Get started</a>`}
+        ${dash ? `<a class="lx-cta" href="${dash}" data-link>Open dashboard</a>` : ''}
       </nav>
     </header>
     <div class="lx-head">
@@ -66,8 +56,7 @@ export function landing(app, session, shared = false) {
       <p class="lx-lead">Cloud photo storage, stunning client galleries, face recognition and event management.
         Everything you need, in one calm place.</p>
       <div class="lx-btns">
-        ${shared ? `<a class="lx-btn light" href="/signup?gallery=1" data-link>Start Here</a>` : `<a class="lx-btn light" href="/signup" data-link>Start for free</a>
-        <button class="lx-btn glass" data-demo><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Try the demo</button>`}
+        ${shared ? `<a class="lx-btn light" href="/signup?gallery=1" data-link>Start Here</a>` : `<a class="lx-btn light" href="/signup" data-link>Start for free</a>`}
       </div>
     </div>
     <div class="lx-map">
@@ -76,8 +65,8 @@ export function landing(app, session, shared = false) {
         <path d="M520 20H504Q490 20 490 34V266Q490 280 504 280H520"/><path d="M538 85H490M546 150H468M538 215H490"/>
       </svg>
       <img class="lx-logo" src="/piksnic-logo-white.png" alt="piksnic" width="162" height="164" />
-      ${chip('cloud', 'Cloud photo storage', 240, 20, 'l')}${chip('face', 'Face recognition', 222, 85, 'l')}${chip('brand', 'Custom branding', 214, 150, 'l')}${chip('chip', 'AI powered', 222, 215, 'l')}${chip('qr', 'QR sharing', 240, 280, 'l')}
-      ${chip('bell', 'Automated reminders', 520, 20, 'r')}${chip('heart', 'Favourites & picks', 538, 85, 'r')}${chip('gallery', 'Client galleries', 546, 150, 'r')}${chip('cal', 'Event management', 538, 215, 'r')}${chip('share', 'Photo sharing', 520, 280, 'r')}
+      ${chip('cloud', 'Cloud photo storage', 240, 20, 'l')}${chip('face', 'Face recognition', 222, 85, 'l')}${chip('brand', 'Custom branding', 214, 150, 'l')}${chip('folder', 'Project tracking', 222, 215, 'l')}${chip('qr', 'QR sharing', 240, 280, 'l')}
+      ${chip('cal', 'Shoot calendar', 520, 20, 'r')}${chip('heart', 'Favourites & picks', 538, 85, 'r')}${chip('gallery', 'Client galleries', 546, 150, 'r')}${chip('cal', 'Event management', 538, 215, 'r')}${chip('share', 'Photo sharing', 520, 280, 'r')}
     </div>
     <a class="lx-scroll" href="#features" aria-label="See features"><span></span></a>
   </section>
@@ -94,13 +83,13 @@ export function landing(app, session, shared = false) {
       ${cell('share', 'Photo sharing', 'Share by private link, WhatsApp or a QR code at the venue. Clients and guests download in one tap.')}
       ${cell('cal', 'Event management', 'Every project with its dates, client, tasks, editing progress and calendar, in one view.')}
       ${cell('heart', 'Favourites &amp; picks', 'Clients heart their favourite photos and send them to you for the album, straight from the gallery.')}
-      ${cell('bell', 'Automated reminders', 'Timely nudges for shoots, tasks and deadlines, and gentle reminders for clients to pick their favourites.')}
-      ${cell('chip', 'AI powered', 'Smart face matching and organising do the slow work for you, so you spend your time shooting, not sorting.')}
+      ${cell('cal', 'Shoot calendar', 'Keep shoot dates, bookings and reminders together in your studio calendar.')}
+      ${cell('folder', 'Team &amp; tasks', 'Assign tasks to your team and track editing progress for each project.')}
     </div>
 
     <div class="lx-pricing" id="pricing">
       <p class="lx-eye"><i></i>Pricing</p>
-      <h2>Everything your photography business needs. One simple plan.</h2>
+      <h2>Plans for every stage of your studio.</h2>
       <p class="lx-sub">Store your photos, find faces with AI, deliver beautiful galleries, and manage your photography business effortlessly.</p>
       <div class="lx-bill" role="group" aria-label="Billing period"><button type="button" class="on" data-bill="m" aria-pressed="true">Monthly</button><button type="button" data-bill="y" aria-pressed="false">Yearly</button></div>
       <div class="lx-grid three lx-cards">${PAID.map(paid).join('')}</div>
@@ -116,19 +105,9 @@ export function landing(app, session, shared = false) {
       <p class="lx-gst">All prices exclude GST.</p>
     </div>
 
-    <div class="lx-trust">
-      <div class="lx-trust-head">
-        <div><p class="lx-eye"><i></i>Loved by photographers</p><h2>Trusted by 5K+ users</h2></div>
-        <div class="lx-proof"><div class="lx-stack">${REVIEWS.map((r) => `<span class="lx-av ${r.c}">${r.i}</span>`).join('')}</div><span class="lx-stars">★★★★★</span><small><b>4.9</b> average rating</small></div>
-      </div>
-      <div class="lx-rail"><div class="lx-track">${[0, 1].map((k) => REVIEWS.map((r) => `<article class="lx-rev"${k ? ' aria-hidden="true"' : ''}><p>“${r.q}”</p><div class="lx-who"><span class="lx-av ${r.c}">${r.i}</span><div><b>${r.n}</b><span>${r.w}</span></div><span class="lx-stars">${'★'.repeat(r.s)}${'☆'.repeat(5 - r.s)}</span></div></article>`).join('')).join('')}</div></div>
-    </div>
-
     <footer class="lx-foot">
       <span>© ${new Date().getFullYear()} <span class="pk-name">piksnic</span></span>
       <a href="/find" data-link>Guest? Find your photos</a>
-      <a href="/login" data-link>Log in</a>
-      <span>Photo: Wikimedia Commons (CC0)</span>
     </footer>
   </section>`;
 
@@ -149,36 +128,4 @@ export function landing(app, session, shared = false) {
       <label class="field"><span>What do you need?</span><textarea name="message" rows="3" maxlength="2000"></textarea></label>`,
     onSubmit: async (d) => { await api('/sales', { method: 'POST', body: d }); toast('Thanks! We’ll be in touch soon.'); },
   }));
-  app.querySelector('[data-demo]')?.addEventListener('click', async (e) => {
-    e.target.disabled = true; e.target.textContent = 'Setting up…';
-    try {
-      await api('/demo', { method: 'POST' });
-      await loadSession();
-      toast('Welcome! This is a demo studio with sample projects.');
-      go('/studio');
-    } catch (ex) { toast(ex.message, 'bad'); e.target.disabled = false; e.target.textContent = 'Try the demo'; }
-  });
-}
-
-export function findWedding(app) {
-  app.innerHTML = `
-  <main class="center-page">
-    <a class="wordmark" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
-    <h1 class="display">Find your wedding photos</h1>
-    <p class="muted">Enter the wedding code from the QR card or the link you were sent.</p>
-    <form class="code-form">
-      <input name="code" placeholder="e.g. K7M2QX" maxlength="12" autocomplete="off" required aria-label="Wedding code" />
-      <button class="btn dark lg">Continue</button>
-    </form>
-    <p class="form-error" role="alert"></p>
-  </main>`;
-  const f = app.querySelector('form');
-  f.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const code = f.code.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const err = app.querySelector('.form-error');
-    if (!code) return;
-    try { await api('/access/' + code); go('/a/' + code); }
-    catch (ex) { err.textContent = ex.message; }
-  });
 }

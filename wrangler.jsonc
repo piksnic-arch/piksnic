@@ -4,6 +4,7 @@
   "main": "worker/index.js",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": ["nodejs_compat"],
-  "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
+  "vars": { "GOOGLE_CLIENT_ID": "225224530561-bbk8vrq7hk4ns4ggli52j6fem1eg6ci4.apps.googleusercontent.com" },
+  "assets": { "directory": ".draft-dist", "binding": "ASSETS", "run_worker_first": true },
   "d1_databases": [{ "binding": "DB", "database_name": "draft", "database_id": "draft", "migrations_dir": "migrations" }]
 }

@@ -5,8 +5,10 @@ import { api, esc, fmtRange, toast, copyText, logoHtml } from '../ui.js';
 import { downloadAll } from '../gallery.js';
 import { layoutHtml, LAYOUT_IDS } from '../layouts.js';
 import { wmFrom, wmTag, wmBlob, wmDownloads } from '../watermark.js';
-import { go, session } from '../main.js';
+import { session } from '../main.js';
 import { landing } from './landing.js';
+import { hostPackage } from '../packages.js';
+import { videoCard } from '../videos.js';
 
 const ICON = {
   heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-9.2-9.1C1.7 8 3.6 4.7 7 4.7c2 0 3.6 1.2 5 3 1.4-1.8 3-3 5-3 3.4 0 5.3 3.3 4.2 6.5-1.6 4.5-9.2 9.1-9.2 9.1z"/></svg>',
@@ -44,16 +46,19 @@ export async function galleryPage(app, token) {
   const src = (p, kind) => `/api/photos/${p.id}/${kind}`;
   const dl = (p) => `/api/photos/${p.id}/full?download=1`;
   const FAV = 'fav:' + token;
-  const favs = new Set(JSON.parse(localStorage.getItem(FAV) || '[]'));
+  let savedFavs = [];
+  try { const parsed = JSON.parse(localStorage.getItem(FAV) || '[]'); if (Array.isArray(parsed)) savedFavs = parsed; } catch { /* Ignore damaged local favourites. */ }
+  const favs = new Set(g.client && g.picks_sent ? g.picks : savedFavs);
   if (g.client) g.picks.forEach((id) => favs.add(id));
   const saveFavs = () => localStorage.setItem(FAV, JSON.stringify([...favs]));
   let sent = !!g.picks_sent;
   const sendLabel = () => (sent ? 'Favourites sent' : `Send ${favs.size || ''} favourites to ${g.studio}`.replace('  ', ' '));
-  const sub = g.subtitle || fmtRange(g.start_date, g.end_date);
+  const sub = g.subtitle || (g.start_date ? fmtRange(g.start_date, g.end_date) : '');
   const cover = g.cover === 'none' ? null : g.photos.find((p) => p.id === g.cover_id);
   const wm = wmFrom(g); // the studio's logo on every photo, if turned on for this gallery
   let section = 'all';
-  const tabs = [['all', 'All photos'], ...g.sections.map((s) => [String(s.id), s.name])];
+  const videos = g.videos || [];
+  const tabs = [['all', videos.length ? 'All media' : 'All photos'], ...(videos.length ? [['videos', 'Videos']] : []), ...g.sections.map((s) => [String(s.id), s.name])];
   const shown = () => g.photos.filter((p) => section === 'all' || (section === 'fav' ? favs.has(p.id) : String(p.event_id) === section));
 
   app.innerHTML = `
@@ -71,14 +76,16 @@ export async function galleryPage(app, token) {
     <div class="gal-name"><b>${esc(g.title)}</b><small>${esc(g.studio)}</small></div>
     <div class="gal-tabs ${tabs.length < 2 ? 'solo' : ''}" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-sec="${k}" class="${k === section ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
     <div class="gal-acts">
-      <button data-act="fav" aria-label="Favourites" data-tip="Favourites">${ICON.heart}<em class="gal-count">${favs.size || ''}</em></button>
-      ${g.download ? `<button data-act="download" aria-label="Download" data-tip="Download">${ICON.down}</button>` : ''}
+      ${g.photos.length ? `<button data-act="fav" aria-label="Favourites" data-tip="Favourites">${ICON.heart}<em class="gal-count">${favs.size || ''}</em></button>` : ''}
+      ${g.download && g.photos.length ? `<button data-act="download" aria-label="Download photos" data-tip="Download photos">${ICON.down}</button>` : ''}
       <button data-act="share" aria-label="Share" data-tip="Share">${ICON.share}</button>
-      <button data-act="slideshow" aria-label="Slideshow" data-tip="Slideshow">${ICON.play}</button>
-      ${g.client ? `<button class="gal-send" data-send ${sent ? 'disabled' : ''}>${esc(sendLabel())}</button>` : ''}
+      ${g.photos.length ? `<button data-act="slideshow" aria-label="Slideshow" data-tip="Slideshow">${ICON.play}</button>` : ''}
+      ${g.client && g.photos.length ? `<button class="gal-send" data-send ${sent ? 'disabled' : ''}>${esc(sendLabel())}</button>` : ''}
     </div>
   </nav>
   <main class="gal-main">
+    <div data-host-package></div>
+    <section data-gallery-videos></section>
     <p class="gal-sec-title" aria-live="polite"></p>
     <div class="gal-grid"></div>
   </main>
@@ -90,6 +97,7 @@ export async function galleryPage(app, token) {
     <a class="gal-made" href="/" target="_blank" rel="noopener">Delivered with ${logoHtml()}</a>
   </footer>`;
 
+  hostPackage(app.querySelector('[data-host-package]'), g, () => galleryPage(app, token));
   const grid = app.querySelector('.gal-grid'), bar = app.querySelector('.gal-bar');
   const secTitle = app.querySelector('.gal-sec-title');
 
@@ -98,13 +106,20 @@ export async function galleryPage(app, token) {
   const large = g.size === 'large';
   const colCount = () => (large ? (innerWidth < 640 ? 1 : 2) : innerWidth < 640 ? 2 : innerWidth < 1100 ? 2 : 3);
   const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -40px 0px' });
+  let videoSection = '';
   const draw = () => {
+    const clips = videos.filter(v => section === 'all' || section === 'videos' || String(v.event_id) === section);
+    const videoBox = app.querySelector('[data-gallery-videos]');
+    if (videoSection !== section) {
+      videoSection = section;
+      videoBox.innerHTML = clips.length ? `<h2 class="h2">Videos</h2><div class="video-grid">${clips.map(v => videoCard(v)).join('')}</div>` : '';
+    }
     list = shown();
     cols = colCount();
     const label = section === 'all' ? '' : section === 'fav' ? 'Favourites' : tabs.find(([k]) => k === section)?.[1];
-    secTitle.textContent = label ? `${label} · ${list.length} photo${list.length === 1 ? '' : 's'}` : '';
+    secTitle.textContent = label && (list.length || !clips.length) ? `${label} · ${list.length} photo${list.length === 1 ? '' : 's'}` : '';
     if (!list.length) {
-      grid.innerHTML = `<p class="gal-empty">${section === 'fav' ? 'Tap the heart on any photo to keep it here.' : 'Photos will appear here soon.'}</p>`;
+      grid.innerHTML = clips.length ? '' : `<p class="gal-empty">${section === 'fav' ? 'Tap the heart on any photo to keep it here.' : 'Photos will appear here soon.'}</p>`;
       return;
     }
     // The layout template the photographer chose (Gallery tab); sizes come from each photo and the screen.
@@ -125,6 +140,7 @@ export async function galleryPage(app, token) {
   };
 
   const toggleFav = (id) => {
+    if (g.client && sent) { toast('Your favourites have been sent. Ask your photographer to reopen selections.'); return favs.has(id); }
     if (favs.has(id)) favs.delete(id); else favs.add(id);
     saveFavs();
     app.querySelector('.gal-count').textContent = favs.size || '';
@@ -137,17 +153,20 @@ export async function galleryPage(app, token) {
   const setSection = (k) => {
     section = k;
     app.querySelectorAll('[data-sec]').forEach((b) => b.classList.toggle('on', b.dataset.sec === k));
-    app.querySelector('[data-act=fav]').classList.toggle('on', k === 'fav');
+    app.querySelector('[data-act=fav]')?.classList.toggle('on', k === 'fav');
+    const slideshow = app.querySelector('[data-act=slideshow]');
+    if (slideshow) slideshow.hidden = k === 'videos';
     draw();
     const y = bar.getBoundingClientRect().top + scrollY;
     if (scrollY > y) scrollTo({ top: y, behavior: 'smooth' });
   };
 
   const shareLink = () => `${location.origin}/p/${token}`;
-  const share = async () => {
+  const share = async (anchor = app.querySelector('[data-act=share]')) => {
+    if (!(anchor instanceof Element)) anchor = app.querySelector('[data-act=share]');
     if (g.preview) return toast('Share the gallery first (in the Gallery tab of this wedding).');
     if (navigator.share) { try { await navigator.share({ title: g.title, text: `Photos from ${g.title}`, url: shareLink() }); return; } catch { /* closed */ } }
-    menu(app.querySelector('[data-act=share]'), [
+    menu(anchor, [
       ['Copy link', () => copyText(shareLink())],
       ['Send on WhatsApp', () => open(`https://wa.me/?text=${encodeURIComponent(`Photos from ${g.title}: ${shareLink()}`)}`, '_blank', 'noopener')],
     ]);
@@ -175,7 +194,7 @@ export async function galleryPage(app, token) {
   app.querySelector('[data-view]').onclick = () => scrollTo({ top: bar.getBoundingClientRect().top + scrollY, behavior: 'smooth' });
   app.querySelector('[data-top]').onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
   app.querySelectorAll('[data-sec]').forEach((b) => (b.onclick = () => setSection(b.dataset.sec)));
-  app.querySelector('[data-act=fav]').onclick = () => setSection(section === 'fav' ? 'all' : 'fav');
+  app.querySelector('[data-act=fav]')?.addEventListener('click', () => setSection(section === 'fav' ? 'all' : 'fav'));
   app.querySelector('[data-act=share]').onclick = share;
   const sendBtn = app.querySelector('[data-send]');
   if (sendBtn) sendBtn.onclick = async () => {
@@ -187,7 +206,7 @@ export async function galleryPage(app, token) {
     } catch (ex) { toast(ex.message); }
   };
   app.querySelector('[data-act=download]')?.addEventListener('click', download);
-  app.querySelector('[data-act=slideshow]').onclick = () => (list.length ? viewer(list, 0, true) : toast('No photos to show yet'));
+  app.querySelector('[data-act=slideshow]')?.addEventListener('click', () => (list.length ? viewer(list, 0, true) : toast('No photos to show yet')));
   grid.addEventListener('click', (e) => {
     const h = e.target.closest('[data-heart]');
     if (h) { e.stopPropagation(); toggleFav(+h.dataset.heart); return; }
@@ -272,8 +291,8 @@ export async function galleryPage(app, token) {
       if (v === 'prev') show(i - 1);
       if (v === 'next') show(i + 1);
       if (v === 'play') setPlay(!playing);
-      if (v === 'share') share();
-      if (v === 'heart') { const on = toggleFav(ps[i].id); b.classList.toggle('on', on); toast(on ? 'Added to favourites' : 'Removed from favourites'); }
+      if (v === 'share') share(b);
+      if (v === 'heart') { const locked = g.client && sent; const on = toggleFav(ps[i].id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); if (!locked) toast(on ? 'Added to favourites' : 'Removed from favourites'); }
     });
     // Swipe on phones.
     let sx = null;
@@ -290,7 +309,7 @@ function menu(anchor, items) {
   const m = document.createElement('div');
   m.className = 'gal-menu';
   m.innerHTML = items.map(([l], k) => `<button data-k="${k}">${esc(l)}</button>`).join('');
-  document.body.append(m);
+  (anchor.closest('dialog[open]') || document.body).append(m);
   const r = anchor.getBoundingClientRect();
   m.style.top = `${r.bottom + 8}px`;
   m.style.left = `${Math.max(12, Math.min(innerWidth - m.offsetWidth - 12, r.right - m.offsetWidth))}px`;

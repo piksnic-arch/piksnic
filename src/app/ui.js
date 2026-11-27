@@ -1,11 +1,14 @@
 // Small helpers shared by every page: requests, escaping, formatting, dialogs and messages.
+import { holdUpdates } from './updates.js';
 
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
 export async function api(path, { method = 'GET', body, form, headers = {} } = {}) {
-  const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  const release = holdUpdates();
+  try {
+  const opts = { method, headers: { ...headers }, credentials: 'same-origin', cache: 'no-store' };
   if (form) opts.body = form;
   else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['content-type'] = 'application/json'; }
   let res;
@@ -13,6 +16,7 @@ export async function api(path, { method = 'GET', body, form, headers = {} } = {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, data.error || 'Something went wrong');
   return data;
+  } finally { release(); }
 }
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -56,6 +60,7 @@ export function toast(msg, kind = '') {
 export function modal({ title, html, onSubmit, submitLabel = 'Save', wide = false, onOpen }) {
   const d = document.createElement('dialog');
   d.className = 'modal' + (wide ? ' wide' : '');
+  d.setAttribute('aria-label', title);
   d.innerHTML = `<form method="dialog" novalidate>
     <header><h3>${esc(title)}</h3><button type="button" class="x" aria-label="Close" data-close>×</button></header>
     <div class="modal-body">${html}</div>
