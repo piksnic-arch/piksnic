@@ -102,7 +102,7 @@ export function landing(app, session, shared = false) {
           <ul class="lx-feat inline">${FREE.features.map((t) => feat([t])).join('')}</ul></div>
           <a class="lx-btn glass" href="/signup?as=photographer" data-link>Start Free</a></div>
       </div>
-      <p class="lx-gst">All prices exclude GST.</p>
+      <p class="lx-gst">All prices exclude GST. Videos use one photo slot per 2 MB.</p>
     </div>
 
     <footer class="lx-foot">

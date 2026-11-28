@@ -1,5 +1,7 @@
 // Server code for piksnic (Cloudflare Worker + D1).
 import { createHash } from 'node:crypto';
+import { detectMedia, rawPhoto, unsupportedMedia } from '../src/app/import-types.js';
+import { fetchImportSource } from './imports.js';
 import { packageInfo, packageRoute } from './packages.js';
 import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
 // Keep the Worker self-contained: the publishing target uploads one ES module.
@@ -70,7 +72,7 @@ export function cleanQuote(b) {
 // Only known public photo CDNs/providers. Revalidate every redirect; never fetch arbitrary hosts.
 export function sourceURL(value) {
   const u = new URL(value);
-  const allowed = ['drive.google.com','drive.usercontent.google.com','googleusercontent.com','dropbox.com','dropboxusercontent.com','pixieset.com','pictime.com','pic-time.com','shootproof.com','smugmug.com','zenfolio.com'];
+  const allowed = ['drive.google.com','drive.usercontent.google.com','googleusercontent.com','dropbox.com','dropboxusercontent.com','pixieset.com','pictime.com','pic-time.com','shootproof.com','smugmug.com','zenfolio.com','1drv.ms','onedrive.live.com','api.onedrive.com'];
   if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || !allowed.some(h => u.hostname === h || u.hostname.endsWith('.' + h))) throw new Error('Use a public Google Drive, Dropbox or supported photography-site photo link.');
   if (u.hostname === 'drive.google.com') {
     const id = u.pathname.match(/\/file\/d\/([\w-]+)/)?.[1] || u.searchParams.get('id');
@@ -143,30 +145,7 @@ export async function toolsRoute(req, env, user, path, { json, need, requirePhot
     return json({ url: '/api/quote-images/' + token }, 201);
   }
   if (path === '/imports/source' && method === 'POST') {
-    const b = await req.json();
-    let url;
-    try { url = sourceURL(b.url); } catch(e) { need(false, 400, e.message); }
-    let response;
-    for (let hop = 0; hop < 5; hop++) {
-      response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(25000) });
-      if (![301,302,303,307,308].includes(response.status)) break;
-      await response.body?.cancel();
-      try { url = sourceURL(new URL(response.headers.get('location'), url).href); } catch { need(false, 400, 'This provider redirects to an unsupported host. Use its original download or a folder export.'); }
-    }
-    need(response.ok, 400, 'The provider did not allow this download. Check that the file is public.');
-    const max = env.S3_BUCKET ? 35 * 1024 * 1024 : 1900000;
-    need(Number(response.headers.get('content-length') || 0) <= max, 413, 'Photo exceeds the import size limit.');
-    const reader = response.body.getReader(), chunks = []; let size = 0;
-    while (true) {
-      const {done,value} = await reader.read(); if (done) break;
-      size += value.length;
-      if (size > max) { await reader.cancel(); need(false, 413, 'Photo exceeds the import size limit.'); }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(size); let offset = 0;
-    for (const c of chunks) { bytes.set(c, offset); offset += c.length; }
-    need(bytes[0] === 255 && bytes[1] === 216, 400, 'This is not an original JPEG download. Private pages, folder links and ZIPs cannot be imported as photo links.');
-    return new Response(bytes, { headers: { 'content-type':'image/jpeg', 'cache-control':'no-store', 'x-content-type-options':'nosniff' } });
+    return fetchImportSource(await req.json(), { sourceURL, need, json });
   }
   if (path === '/quotations' && method === 'GET') {
     const {results} = await env.DB.prepare('SELECT id, document, share_token, updated_at FROM quotations WHERE studio_id = ? ORDER BY id DESC').bind(user.studio_id).all();
@@ -255,6 +234,23 @@ const PLANS = {
   studio: { monthly: { price: 1599, stored: 60000, uploads: 120000 }, yearly: { price: 6999, stored: 100000, uploads: 200000 } },
   enterprise: { custom: true },
 };
+// Plan features (the pricing cards in src/app/plans.js). Locks only apply when the site's Environment has
+// PLAN_FEATURES=1: switch it on together with payments. Off, every account keeps every feature.
+const FEATURE_PLAN = { selection: 'starter', downloads: 'starter', watermark: 'pro', themes: 'pro', calendar: 'pro', team: 'studio', access: 'studio' };
+const FEATURE_NAME = { selection: 'Client photo selection', downloads: 'Download permissions', watermark: 'Watermarks', themes: 'Custom gallery themes',
+  calendar: 'The calendar', team: 'Team management', access: 'Sections, use limits and expiry on access keys' };
+const PLAN_RANK = { free: 0, starter: 1, pro: 2, studio: 3, enterprise: 4 };
+const PLAN_LABEL = { starter: 'Starter', pro: 'Pro', studio: 'Studio' };
+async function needFeature(env, studioId, feature) {
+  if (env.PLAN_FEATURES !== '1') return;
+  const s = await env.DB.prepare('SELECT * FROM studios WHERE id = ?').bind(studioId).first();
+  const plan = s ? entitlement(s).plan : 'free';
+  if (PLAN_RANK[plan] >= PLAN_RANK[FEATURE_PLAN[feature]]) return;
+  throw new HttpError(403, `${FEATURE_NAME[feature]} needs the ${PLAN_LABEL[FEATURE_PLAN[feature]]} plan or higher. Upgrade to use it.`);
+}
+// True when a request sets k to a new value that is not the default (going back to the default is always allowed).
+const flag = (v) => (v === true || v === 1 || v === '1' || v === 'on' ? 1 : 0);
+const lockedChange = (b, cur, k, def, norm = (v) => v) => k in b && String(norm(b[k])) !== String(cur[k]) && String(norm(b[k])) !== String(def);
 const today = () => new Date().toISOString().slice(0, 10);
 const nextDay = (d) => new Date(new Date(d + 'T00:00:00Z').getTime() + 864e5).toISOString().slice(0, 10);
 // A paid plan counts until the end of its period (also after cancelling); afterwards Free rules apply. Photos stay.
@@ -265,8 +261,8 @@ function entitlement(s) {
   const lim = p.custom ? { stored: s.stored_limit, uploads: s.upload_limit } : p[b];
   return { plan: s.plan, billing: b, stored: lim.stored, uploads: lim.uploads, uploadsUsed: s.period_uploads, lifetime: false, status: s.plan_status, period_end: s.period_end };
 }
-// Each photo or video occupies one stored item; sample photos don't count.
-const STORED_SQL = "(SELECT COALESCE(SUM((SELECT COUNT(*) FROM photos p WHERE p.wedding_id = x.id AND p.blob_key NOT LIKE 'demo:%') + (SELECT COUNT(*) FROM gallery_videos v WHERE v.wedding_id = x.id)),0) FROM weddings x WHERE x.studio_id = ?)";
+// Each photo occupies one stored slot, each video one per 2 MB (videoUnits); sample photos don't count.
+const STORED_SQL = "(SELECT COALESCE(SUM((SELECT COUNT(*) FROM photos p WHERE p.wedding_id = x.id AND p.blob_key NOT LIKE 'demo:%') + (SELECT COALESCE(SUM(MAX(1, (v.bytes + 2097151) / 2097152)),0) FROM gallery_videos v WHERE v.wedding_id = x.id)),0) FROM weddings x WHERE x.studio_id = ?)";
 const uploadsOf = async (env, studioId) => {
   const s = await env.DB.prepare(`SELECT s.*, ${STORED_SQL} AS stored_now FROM studios s WHERE s.id = ?`).bind(studioId, studioId).first();
   const e = entitlement(s);
@@ -306,7 +302,10 @@ async function applyPlan(env, studioId, kind, { plan, billing = 'monthly', amoun
   need(plan in PLANS && plan !== 'free', 400, 'Unknown plan');
   billing = billing === 'yearly' ? 'yearly' : 'monthly';
   const carry = paidActive(s) ? s.period_uploads : 0;
-  const custom = plan === 'enterprise' ? [int(storedLimit) || s.stored_limit, int(uploadLimit) || s.upload_limit] : [s.stored_limit, s.upload_limit];
+  // Enterprise needs its own limits: given now, or kept from an Enterprise plan already running.
+  const keep = s.plan === 'enterprise';
+  const custom = plan === 'enterprise' ? [int(storedLimit) || (keep ? s.stored_limit : 0), int(uploadLimit) || (keep ? s.upload_limit : 0)] : [s.stored_limit, s.upload_limit];
+  need(plan !== 'enterprise' || (custom[0] > 0 && custom[1] > 0), 400, 'Enterprise needs a stored-photo limit and an upload limit');
   return db.batch([
     db.prepare("UPDATE studios SET plan = ?, billing = ?, plan_status = 'active', period_start = ?, period_end = ?, period_uploads = ?, stored_limit = ?, upload_limit = ? WHERE id = ?")
       .bind(plan, billing, today(), addPeriod(today(), billing), carry, custom[0], custom[1], studioId),
@@ -406,8 +405,8 @@ async function s3(env, method, key, { body, query = '', headers = {} } = {}) {
   delete h.host;
   return fetch(`${base.origin}${path}${query ? '?' + query : ''}`, { method, headers: h, body });
 }
-async function s3Put(env, key, data) {
-  const r = await s3(env, 'PUT', key, { body: data, headers: { 'content-type': 'image/jpeg' } });
+async function s3Put(env, key, data, type = 'image/jpeg') {
+  const r = await s3(env, 'PUT', key, { body: data, headers: { 'content-type': type } });
   if (!r.ok) { console.error('storage put failed', r.status); throw new HttpError(502, 'The photo could not be saved to storage. Please try again.'); }
 }
 async function s3Delete(env, keys) {
@@ -918,6 +917,9 @@ async function updateLink(req, env, user, id) {
   const link = await ownLink(env, user, id);
   const b = await body(req);
   const f = linkFields(b);
+  if ('can_download' in f && f.can_download !== link.can_download && f.can_download === 0) await needFeature(env, user.studio_id, 'downloads');
+  if ('can_select' in f && f.can_select !== link.can_select && f.can_select === 1) await needFeature(env, user.studio_id, 'selection');
+  if (['event_ids', 'expires_on'].some((k) => k in f && f[k] && f[k] !== link[k]) || ('max_uses' in f && f.max_uses && f.max_uses !== link.max_uses)) await needFeature(env, user.studio_id, 'access');
   if ('revoked' in b) f.revoked_at = b.revoked ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
   if (b.regenerate) {
     // New key: the old key stops working and everyone who entered with it must enter the new one.
@@ -1072,6 +1074,7 @@ async function saveItem(req, env, user, id) {
   requirePhotographer(user);
   const b = await body(req);
   if (id) need(await env.DB.prepare('SELECT 1 FROM calendar_items WHERE id = ? AND studio_id = ?').bind(id, user.studio_id).first(), 404, 'Not found');
+  if (!(id && Object.keys(b).length === 1 && 'done' in b)) await needFeature(env, user.studio_id, 'calendar');
   if (id && Object.keys(b).length === 1 && 'done' in b) {
     await env.DB.prepare('UPDATE calendar_items SET done = ? WHERE id = ?').bind(b.done ? 1 : 0, id).run();
     return json({ ok: true });
@@ -1168,6 +1171,10 @@ async function updateWedding(req, env, user, id) {
   const start = 'start_date' in b ? str(b.start_date, 120) : current.start_date;
   const end = 'end_date' in b ? str(b.end_date, 120) : current.end_date;
   need(!start || !end || end >= start, 400, 'The last day is before the first day');
+  const themeDefaults = { gallery_style: 'ivory', gallery_cover: 'inset', gallery_font: 'modern', gallery_size: 'regular', gallery_gap: 'airy', gallery_layout: 'masonry', gallery_corner: 'square' };
+  if (Object.entries(themeDefaults).some(([k, d]) => lockedChange(b, current, k, d))) await needFeature(env, current.studio_id, 'themes');
+  if (lockedChange(b, current, 'wm_on', 0, flag)) await needFeature(env, current.studio_id, 'watermark');
+  if (lockedChange(b, current, 'gallery_download', 1, flag)) await needFeature(env, current.studio_id, 'downloads');
   const sets = [], vals = [];
   for (const f of WEDDING_FIELDS) if (f in b) { sets.push(`${f} = ?`); vals.push(str(b[f], 120)); }
   if ('package_amount' in b) { sets.push('package_amount = ?'); vals.push(int(b.package_amount)); }
@@ -1274,6 +1281,7 @@ async function deleteEvent(env, user, id) {
 
 async function createCrew(req, env, user) {
   requirePhotographer(user);
+  await needFeature(env, user.studio_id, 'team');
   const b = await body(req);
   need(str(b.name), 400, 'Please enter a name');
   need(!b.email || isEmail(str(b.email)), 400, 'Please enter a valid email');
@@ -1284,6 +1292,7 @@ async function createCrew(req, env, user) {
 async function updateCrew(req, env, user, id) {
   requirePhotographer(user);
   need(await env.DB.prepare('SELECT 1 FROM crew WHERE id = ? AND studio_id = ?').bind(id, user.studio_id).first(), 404, 'Team member not found');
+  await needFeature(env, user.studio_id, 'team');
   const b = await body(req);
   const sets = [], vals = [];
   const text = { name: 60, role: 40, phone: 20, email: 120, notes: 300 };
@@ -1392,7 +1401,11 @@ async function uploadPhoto(req, env, user, wid, original = false) {
   need(full && thumb && typeof full.arrayBuffer === 'function' && typeof thumb.arrayBuffer === 'function', 400, 'Missing photo');
   need(full.size <= maxBytes && thumb.size <= 400_000, 413, 'Photo is too large for the configured storage');
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
-  const dimensions = jpegDimensions(fullBuf);
+  const detected = original ? detectMedia(fullBuf) : null;
+  if (original) need(detected?.kind === 'photo' && !rawPhoto(String(form.get('filename') || '')), 400, unsupportedMedia);
+  const dimensions = !original || detected.mime === 'image/jpeg' ? jpegDimensions(fullBuf) : { width: Number(form.get('width')), height: Number(form.get('height')) };
+  need(Number.isInteger(dimensions.width) && Number.isInteger(dimensions.height) && dimensions.width > 0 && dimensions.height > 0 && dimensions.width <= 16384 && dimensions.height <= 16384 && dimensions.width * dimensions.height <= 40_000_000, 400, 'Invalid or oversized photo dimensions.');
+  form.set('_original_mime', detected?.mime || 'image/jpeg');
   jpegDimensions(thumbBuf);
   form.set('width', String(dimensions.width)); form.set('height', String(dimensions.height));
   if (original) {
@@ -1415,20 +1428,22 @@ async function uploadPhoto(req, env, user, wid, original = false) {
     return result;
   } finally { await releaseMedia(env, hold, saved); }
 }
-async function reserveMedia(env, studioId, bytes) {
+async function reserveMedia(env, studioId, bytes, units = 1) {
   const u = await uploadsOf(env, studioId);
   const n = (x) => x.toLocaleString('en-IN');
+  need(units <= 1 || u.storedLeft <= 0 || u.storedLeft >= units, 403,
+    `This video takes ${n(units)} photo slots (one per 2 MB) and only ${n(u.storedLeft)} are left. Delete some media or upgrade.`);
   need(u.storedLeft > 0, 403, u.plan === 'free'
     ? `Your free plan stores up to ${n(u.stored)} photos. Upgrade to upload more.`
     : `Your plan stores up to ${n(u.stored)} photos at once. Delete some photos or upgrade to upload more.`);
   const counter = u.lifetime ? 'uploads_used' : 'period_uploads';
   const slot = randomHex(16), now = Date.now();
   const reserved = await env.DB.batch([
-    env.DB.prepare(`INSERT INTO upload_slots (token, studio_id, expires_at, bytes)
-      SELECT ?, id, ?, ? FROM studios WHERE id = ? AND ${counter} < ?
-      AND ${STORED_SQL} + (SELECT COUNT(*) FROM upload_slots WHERE studio_id = studios.id AND expires_at > ?) < ?
+    env.DB.prepare(`INSERT INTO upload_slots (token, studio_id, expires_at, bytes, units)
+      SELECT ?, id, ?, ?, ? FROM studios WHERE id = ? AND ${counter} < ?
+      AND ${STORED_SQL} + (SELECT COALESCE(SUM(units),0) FROM upload_slots WHERE studio_id = studios.id AND expires_at > ?) + ? <= ?
       AND ${mediaBytes} + (SELECT COALESCE(SUM(bytes),0) FROM upload_slots WHERE studio_id = studios.id AND expires_at > ?) + ? <= ?`)
-      .bind(slot, now + 600_000, bytes, studioId, u.uploads, studioId, now, u.stored, now, bytes, quotaBytes(u)),
+      .bind(slot, now + 600_000, bytes, units, studioId, u.uploads, studioId, now, units, u.stored, now, bytes, quotaBytes(u)),
     env.DB.prepare(`UPDATE studios SET uploads_used = uploads_used + 1, period_uploads = period_uploads + ${u.lifetime ? 0 : 1}
       WHERE id = ? AND changes() = 1`).bind(studioId),
   ]);
@@ -1467,18 +1482,18 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
   let p;
   try {
   if (key) {
-    const writes = await Promise.allSettled([s3Put(env, `${key}-full.jpg`, fullBuf), s3Put(env, `${key}-thumb.jpg`, thumbBuf)]);
+    const writes = await Promise.allSettled([s3Put(env, `${key}-full.jpg`, fullBuf, form.get('_original_mime') || 'image/jpeg'), s3Put(env, `${key}-thumb.jpg`, thumbBuf)]);
     const failed = writes.find((r) => r.status === 'rejected');
     if (failed) throw failed.reason;
   }
   // A slow/abandoned upload must not consume an expired reservation or exceed active storage.
-  p = await env.DB.prepare(`INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes, folder_path)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM upload_slots WHERE token = ? AND expires_at > ?)
+  p = await env.DB.prepare(`INSERT INTO photos (wedding_id, event_id, filename, width, height, face_count, blob_key, full_bytes, thumb_bytes, folder_path, original_mime)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM upload_slots WHERE token = ? AND expires_at > ?)
       AND ${STORED_SQL} < ?
       AND NOT EXISTS (SELECT 1 FROM event_packages ep WHERE ep.wedding_id = ? AND
         (ep.expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now') OR
          (SELECT COUNT(*) FROM photos WHERE wedding_id = ep.wedding_id) >= ep.photo_limit)) RETURNING id`)
-    .bind(wid, eventId, str(form.get('filename'), 255), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength, folderPath, slot, Date.now(), w.studio_id, storedLimit, wid).first();
+    .bind(wid, eventId, str(form.get('filename'), 255), int(form.get('width')), int(form.get('height')), faces.length, key, fullBuf.byteLength, thumbBuf.byteLength, folderPath, form.get('_original_mime') || 'image/jpeg', slot, Date.now(), w.studio_id, storedLimit, wid).first();
   need(p, 409, 'This upload could not reserve photo storage. Please try again.');
   const rows = [
     ...(key ? [] : [
@@ -1538,7 +1553,7 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   // Only a logged-in person with live access gets the file; the address alone is never enough.
   need(user, 401, 'Please log in');
   const p = await env.DB.prepare(
-    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download,
+    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, p.original_mime, p.filename, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download,
        EXISTS(SELECT 1 FROM users u WHERE u.studio_id = w.studio_id AND u.email LIKE '%@demo.local') AS demo
      FROM photos p JOIN weddings w ON w.id = p.wedding_id JOIN studios s ON s.id = w.studio_id WHERE p.id = ?`
   ).bind(id).first();
@@ -1556,12 +1571,14 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   need(ok, 403, 'Not allowed');
   if (dl) need(canDl, 403, 'Downloads are turned off for this gallery');
   // Viewing is not permission to retrieve the clean original when downloads are disabled.
-  const file = await photoFile(env, id, kind === 'full' && !a.owner && !canDl ? 'thumb' : kind);
+  const previewOnly = !dl && ['image/heic','image/heif','image/tiff'].includes(p.original_mime);
+  const servedKind = previewOnly || (kind === 'full' && !a.owner && !canDl) ? 'thumb' : kind;
+  const file = await photoFile(env, id, servedKind);
   need(file, 404, 'Not found');
   // Older photos still in the database move to the cloud bucket in the background (not the demo's samples).
   if (!p.blob_key && !p.demo && s3On(env) && ctx) ctx.waitUntil(moveToCloud(env, id, p.studio_id, p.wedding_id).catch((e) => console.error('move to cloud', id, e)));
-  const headers = { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie' };
-  if (dl) headers['content-disposition'] = `attachment; filename="photo-${id}.jpg"`;
+  const headers = { 'content-type': servedKind === 'full' ? p.original_mime : 'image/jpeg', 'cache-control': 'private, max-age=300', vary: 'cookie', 'x-content-type-options': 'nosniff' };
+  if (dl) headers['content-disposition'] = `attachment; filename="photo-${id}"; filename*=UTF-8''${encodeURIComponent(p.filename.toWellFormed()).replace(/['()*]/g,c => '%' + c.charCodeAt(0).toString(16))}`;
   return new Response(file, { headers });
 }
 
@@ -1572,6 +1589,7 @@ function wmInfo(w) {
 }
 async function saveWatermark(req, env, user) {
   requirePhotographer(user);
+  await needFeature(env, user.studio_id, 'watermark');
   const buf = await req.arrayBuffer();
   const sig = new Uint8Array(buf.slice(0, 8));
   need(buf.byteLength > 0 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((x, i) => sig[i] === x), 400, 'Please choose a PNG file');
@@ -1632,6 +1650,7 @@ async function gallerySendPicks(req, env, user, token) {
   need(user, 401, 'Please log in');
   const a = await accessFor(env, user, w);
   need(a && !a.owner && a.select && w.gallery_on, 403, 'Only the client can send favourites');
+  await needFeature(env, w.studio_id, 'selection');
   need(!w.picks_submitted_at, 409, 'Your favourites were already sent');
   const { results } = await env.DB.prepare('SELECT id, event_id FROM photos WHERE wedding_id = ?').bind(w.id).all();
   const valid = new Set(results.filter((r) => eventOk(a, r.event_id, 'select')).map((r) => r.id));
@@ -1675,6 +1694,7 @@ async function togglePick(req, env, user, photoId) {
   need(!w.picks_submitted_at, 409, 'Your picks were already sent to the studio');
   const a = await accessFor(env, user, w);
   need(a?.select, 403, 'Selections are not part of your access.');
+  await needFeature(env, w.studio_id, 'selection');
   const p = await env.DB.prepare('SELECT id, event_id FROM photos WHERE id = ? AND wedding_id = ?').bind(photoId, w.id).first();
   need(p && eventOk(a, p.event_id, 'select'), 404, 'Photo not found');
   const b = await body(req);
@@ -1687,6 +1707,7 @@ async function submitPicks(env, user) {
   const w = await clientWedding(env, user);
   const a = await accessFor(env, user, w);
   need(a?.select, 403, 'Selections are not part of your access.');
+  await needFeature(env, w.studio_id, 'selection');
   need(!w.picks_submitted_at, 409, 'Your picks were already sent');
   const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM picks WHERE wedding_id = ?').bind(w.id).first()).n;
   need(n > 0, 400, 'Pick at least one photo first');
