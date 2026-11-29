@@ -18,6 +18,14 @@
 <link rel="stylesheet" href="/src/app/quotation.css" />
 </head>
 <body>
+<script>
+// Paint the right background before the app loads, so opening or reloading a page never flashes another colour.
+(function () { try {
+  var p = location.pathname, dusk = localStorage.getItem('theme') === 'dusk' ? ' dusk' : '';
+  document.body.className = p === '/' ? 'lx-body' : /^\/(studio|couple|quotation-preview)(\/|$)/.test(p) ? 'glass' + dusk
+    : /^\/(login|signup)(\/|$)/.test(p) ? 'glass ob-page' + dusk : /^\/g\//.test(p) ? 'gal gal-ivory guest-gal' : /^\/p\//.test(p) ? 'gal gal-ivory' : '';
+} catch (e) {} })();
+</script>
 <div id="app"></div>
 <div id="toasts" aria-live="polite"></div>
 <script type="module" src="/src/app/main.js"></script>

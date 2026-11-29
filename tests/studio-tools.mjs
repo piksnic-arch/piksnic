@@ -6,7 +6,7 @@ import { cleanQuote, sourceURL } from '../worker/index.js';
 const base=process.env.TEST_BASE;
 assert(base,'Set TEST_BASE to the running local draft address.');
 const run=Date.now(), password='Local-test-only-42!';
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_BIN?{executablePath:process.env.CHROMIUM_BIN}:{})});
 const context=await browser.newContext();const page=await context.newPage();
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const api=async(path,method='GET',data)=>{
@@ -113,10 +113,9 @@ try {
     assert.equal(await page.locator('.q-cover').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
     if(width===1280)assert(await page.evaluate(()=>document.querySelector('.quote-editor').getBoundingClientRect().right < document.querySelector('.q-preview-column').getBoundingClientRect().left));
     await page.screenshot({path:`${process.env.HOME}/.cache/e2e/studio-tools/quote-${width}.png`,fullPage:true});
-    await page.goto(base+'/studio/imports');await page.locator('[data-review]').waitFor();
+    await page.goto(base+'/studio/imports');await page.locator('[data-start]').waitFor();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await page.waitForFunction(()=>!document.querySelector('#view.enter'));
-    assert.equal(await page.locator('[data-start]').isVisible(),false);
     assert.equal(await page.locator('[data-stop]').isVisible(),false);
     await page.screenshot({path:`${process.env.HOME}/.cache/e2e/studio-tools/import-${width}.png`,fullPage:true});
   }
@@ -130,14 +129,14 @@ try {
   await page.waitForFunction(()=>!document.querySelector('#view.enter'));
   await page.screenshot({path:`${process.env.HOME}/.cache/e2e/studio-tools/burgundy-1280.png`,fullPage:true});
   await page.goto(base+'/studio/imports');
-  await page.locator('[data-urls]').fill('not-a-url');await page.locator('[data-review]').click();assert(await page.locator('[data-error]').innerText());
-  await page.locator('[data-mode=folder]').click();
+  await page.locator('[data-urls]').fill('not-a-url');await page.locator('[data-start]').click();assert(await page.locator('[data-error]').innerText());
+  await page.locator('[data-urls]').fill('');
   // Browser folder picker: supply a directory through Playwright's directory support.
   const {mkdtemp,writeFile}=await import('node:fs/promises');const folder=await mkdtemp(`${process.env.HOME}/.cache/e2e/studio-tools/folder-`);
   await mkdir(folder+'/Day 2',{recursive:true});await writeFile(folder+'/Day 2/second.jpg',full);await writeFile(folder+'/notes.txt','Not a photo');
-  await page.locator('[data-files]').setInputFiles(folder);await page.locator('[data-review]').click();assert.match(await page.locator('[data-queue]').innerText(),/Skipped: not a JPEG/);
-  await page.locator('[data-start]').click();await page.waitForFunction(()=>document.querySelector('[data-progress]')?.textContent.includes('2 / 2'));
-  assert.match(await page.locator('[data-progress]').innerText(),/1 imported · 0 failed/);
+  await page.locator('[data-files]').setInputFiles(folder);
+  await page.locator('[data-start]').click();await page.waitForFunction(()=>document.querySelector('[data-progress]')?.textContent.includes('2 / 2'));assert.match(await page.locator('[data-queue]').innerText(),/Unsupported or unreadable file/);
+  assert.match(await page.locator('[data-progress]').innerText(),/1 imported · 0 already there · 1 skipped · 0 failed/);
   const after=await api(`/weddings/${project.id}`);assert(after.events.some(x=>x.name.endsWith('/Day 2')));
   assert.deepEqual(errors,[]);
   const {writeFile:writeReport}=await import('node:fs/promises');

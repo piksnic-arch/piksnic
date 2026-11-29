@@ -292,7 +292,7 @@ async function calendarView(view) {
   const [o, lay] = await Promise.all([api('/overview'), api('/layout/calendar-reminders').catch(() => ({ layout: null, can_edit: false }))]);
   // The WhatsApp Reminders box layout is set by the site owner and is the same for every customer.
   // Until the owner saves one, the box uses the layout set in the draft on 27 Nov 2026.
-  let shared = lay.layout || { x: 366, y: 449, w: 475, h: 99, bw: 640, pw: 878, title: 'Your personal assistant, right on WhatsApp.', badge: 'Coming soon', lines: ["Never lose track of what's next."] };
+  let shared = lay.layout || { x: 366, y: 449, pw: 878, title: 'Your personal assistant, right on WhatsApp.', badge: 'Coming soon', lines: [] };
   const canEditLayout = !!lay.can_edit;
   // Saves go out one after another; <html data-layout-saving> is set while one is on its way.
   let saving = Promise.resolve(), pendingSaves = 0;
@@ -330,7 +330,7 @@ async function calendarView(view) {
         <div class="btns"><button class="btn dark" data-add>+ Add</button></div></div>
       <section class="card reminder-card${canEditLayout && reminderEditing() ? ' editing' : ''}" aria-labelledby="whatsapp-reminders-title">
         <div class="reminder-inner">
-        <div class="row"><img class="wa-logo" src="/whatsapp-logo.svg" alt="" width="36" height="36" draggable="false" /><h3 id="whatsapp-reminders-title" class="grow" data-edit-text="title"${ed()}>${esc(shared.title ?? 'WhatsApp Reminders')}</h3>${(shared.badge ?? 'Coming soon') || ed() ? `<span class="badge" data-edit-text="badge"${ed()}>${esc(shared.badge ?? 'Coming soon')}</span>` : ''}</div>
+        <div class="row"><img class="wa-logo" src="/assistant-logo.svg" alt="" width="36" height="36" draggable="false" /><h3 id="whatsapp-reminders-title" class="grow" data-edit-text="title"${ed()}>${esc(shared.title ?? 'WhatsApp Reminders')}</h3>${(shared.badge ?? 'Coming soon') || ed() ? `<span class="badge" data-edit-text="badge"${ed()}>${esc(shared.badge ?? 'Coming soon')}</span>` : ''}</div>
         ${(shared.lines ?? ['Your personal assistant, right on WhatsApp.']).map((t, i) => `<p class="reminder-line"><span data-edit-line="${i}"${ed()}>${esc(t)}</span>${ed() ? `<button class="reminder-line-del" data-line-del="${i}" aria-label="Remove this line" title="Remove this line">×</button>` : ''}</p>`).join('')}
         </div>
         ${canEditLayout && reminderEditing() ? `<div class="reminder-edit-bar"><button class="reminder-handle" aria-label="Move the WhatsApp Reminders box (drag, or use arrow keys)" title="Drag to move">⠿ Move</button><button data-line-add>+ Add line</button><button data-reminder-home>Reset position</button><button data-reminder-reset>Reset size</button><button data-reminder-text-reset>Reset text</button><button data-reminder-done>Done</button></div>
@@ -442,8 +442,13 @@ async function calendarView(view) {
     const saved = !phoneView && Number.isFinite(shared.w) && Number.isFinite(shared.h) ? { w: shared.w * fit(), h: shared.h * fit(), bw: shared.bw } : null;
     const padCs = getComputedStyle(pad);
     const availW = pad.clientWidth - parseFloat(padCs.paddingLeft) - parseFloat(padCs.paddingRight);
-    const baseW = Math.round(saved?.bw > 0 ? saved.bw : Math.min(availW, 640));
+    // Without a saved size the box is only as wide as its content (a compact pill), never wider than the page.
+    inner.style.width = 'max-content';
+    const measureW = () => { inner.style.width = 'max-content'; const w = Math.round(Math.min(availW, Math.ceil(inner.offsetWidth) + 2)); inner.style.width = w + 'px'; return w; };
+    let baseW = saved?.bw > 0 ? Math.round(saved.bw) : measureW();
     inner.style.width = baseW + 'px';
+    // Web fonts can arrive after the first measure: re-measure the compact pill once they have.
+    if (!(saved?.bw > 0)) document.fonts?.ready.then(() => { if (!document.body.contains(card) || !isDefault) return; baseW = measureW(); setDefaultSize(); keepInside(); });
     const borderX = card.offsetWidth - card.clientWidth, borderY = card.offsetHeight - card.clientHeight;
     let isDefault = true;
     // Base height is read live: it can change once the web fonts finish loading.
@@ -572,7 +577,7 @@ async function calendarView(view) {
 }
 
 // ---------- Projects: every shoot with its photos, client selections, editing progress and sharing ----------
-let wTab = 'all', wQ = '', wSt = 'all', phW = '';
+let wTab = 'all', wQ = '', phW = '';
 async function weddingsView(view) {
   const [o, photos] = await Promise.all([api('/overview'), api('/photos')]);
   const wById = Object.fromEntries(o.weddings.map((w) => [w.id, w]));
@@ -584,10 +589,10 @@ async function weddingsView(view) {
   const pickState = (w) => (w.picks_submitted_at ? `Sent ${fmtDate(w.picks_submitted_at.slice(0, 10))}`
     : w.pick_count ? 'Still choosing' : w.gallery_on ? 'Waiting for client' : 'Share the gallery first');
   const pbar = (p) => `<span class="pbar" title="${p.pct}% done"><i style="width:${p.pct}%"></i></span><small>${p.n ? `${p.done}/${p.n} tasks` : 'No tasks'}</small>`;
-  if (wTab === 'photos') wTab = 'all';
-  const tabs = [['all', 'All projects', o.weddings.length], ['picks', 'Client picks', o.weddings.filter((w) => w.pick_count).length], ['editing', 'Editing', o.tasks.filter((x) => x.status !== 'done').length]];
+  if (!['all', 'picks'].includes(wTab)) wTab = 'all';
+  const tabs = [['all', 'All projects', o.weddings.length], ['picks', 'Client picks', o.weddings.filter((w) => w.pick_count).length]];
 
-  view.innerHTML = `<div class="pad">
+  view.innerHTML = `<div class="pad projects-page">
     <div class="head-row"><h1 class="display">Projects</h1>
       <div class="btns"><button class="btn ghost" data-upload>Upload photos</button><button class="btn dark" data-new>+ New project</button></div></div>
     <nav class="seg" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-wt="${k}" class="${wTab === k ? 'on' : ''}" aria-selected="${wTab === k}">${l} <small>${n}</small></button>`).join('')}</nav>
@@ -603,31 +608,28 @@ async function weddingsView(view) {
   }));
 
   if (wTab === 'all') {
-    body.innerHTML = `<div class="toolbar"><input type="search" placeholder="Search name, type, city or client" class="search" aria-label="Search projects" value="${esc(wQ)}" />
-      <div class="chips">${['all', 'booked', 'shot', 'editing', 'delivered'].map((s) => `<button class="chip-btn ${s === wSt ? 'on' : ''}" data-st="${s}">${s === 'all' ? 'All' : statusLabel[s]}</button>`).join('')}</div></div>
+    body.innerHTML = `<div class="toolbar"><input type="search" placeholder="Search name, type, city or client" class="search" aria-label="Search projects" value="${esc(wQ)}" /></div>
       <div id="wlist"></div>`;
     const list = body.querySelector('#wlist');
     const byW = {};
     photos.forEach((p) => (byW[p.wedding_id] ||= []).push(p));
     const clientLink = (w) => `${location.origin}/p/${w.gallery_token}\nHost access key: ${fmtKey(w.client_key)}`;
     const draw = () => {
-      const rows = o.weddings.filter((w) => (wSt === 'all' || w.status === wSt) && `${w.couple} ${w.kind} ${w.city} ${w.client_name}`.toLowerCase().includes(wQ));
+      const rows = o.weddings.filter((w) => `${w.couple} ${w.kind} ${w.city} ${w.client_name}`.toLowerCase().includes(wQ));
       list.innerHTML = rows.length ? `<div class="pj-list">${rows.map((w) => {
-        const ps = byW[w.id] || [], pr = progress(w), more = ps.length - 5;
+        const ps = byW[w.id] || [], more = ps.length - 5;
         return `<article class="pj">
           <a class="pj-cover" href="/studio/weddings/${w.id}" data-link aria-label="Open ${esc(w.couple)}">${w.cover_photo_id || ps[0] ? `<img src="/api/photos/${w.cover_photo_id || ps[0].id}/thumb" alt="" loading="lazy" />` : `<span>${esc(initials(w.couple))}</span>`}</a>
           <div class="pj-body">
             <div class="pj-head"><a class="wcard" href="/studio/weddings/${w.id}" data-link><b>${esc(w.couple)}</b>
-              <small>${esc([w.kind || 'Wedding', fmtRange(w.start_date, w.end_date), w.city].filter(Boolean).join(' · '))}</small></a>${statusSel(w)}</div>
+              <small>${esc([w.kind || 'Wedding', fmtRange(w.start_date, w.end_date), w.city].filter(Boolean).join(' · '))}</small></a></div>
             <div class="pj-stats">
               <a class="pj-stat" href="/studio/weddings/${w.id}/photos" data-link><span class="label">Photos</span>
                 ${ps.length ? `<span class="pj-strip">${ps.slice(0, 5).map((p) => `<img src="${photoSrc(p, 'thumb')}" alt="" loading="lazy" />`).join('')}${more > 0 ? `<i>+${more}</i>` : ''}</span>` : '<b>None yet</b>'}</a>
               <a class="pj-stat" href="/studio/weddings/${w.id}/photos" data-link><span class="label">Client selections</span><b>${w.pick_count || 0} <em>${pickState(w)}</em></b></a>
-              <a class="pj-stat" href="/studio/weddings/${w.id}/tasks" data-link><span class="label">Editing</span><span class="wt-prog">${pbar(pr)}</span></a>
             </div>
             <div class="pj-share">${w.gallery_on
               ? `<span class="pj-dot on">Gallery shared</span>
-                <button class="btn sm ghost" data-copylink="${esc(clientLink(w))}">Copy link + host key</button>
                 <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(w.client_phone, `Your photos from ${session.studio?.name || 'us'} are ready: ${clientLink(w)}`))}">WhatsApp</a>
                 <a class="btn sm ghost" href="/p/${w.gallery_token}" target="_blank" rel="noopener">Open gallery</a>`
               : `<span class="pj-dot">Not shared</span>${ps.length ? `<button class="btn sm ghost" data-sharenow="${w.id}">Share gallery</button>` : `<a class="btn sm ghost" href="/studio/weddings/${w.id}/photos" data-link>Upload photos</a>`}`}
@@ -635,8 +637,6 @@ async function weddingsView(view) {
               <a class="link small" href="/studio/weddings/${w.id}/gallery" data-link>Gallery design</a></div>
           </div></article>`;
       }).join('')}</div>` : `<p class="muted">${o.weddings.length ? 'No projects match.' : 'No projects yet. Add your first one.'}</p>`;
-      wireStatus(list);
-      list.querySelectorAll('[data-copylink]').forEach((b) => (b.onclick = () => copyText(b.dataset.copylink)));
       list.querySelectorAll('[data-genkey]').forEach((b) => (b.onclick = async () => {
         const w = wById[b.dataset.w], host = b.dataset.genkey === 'client';
         const r = await api(`/weddings/${w.id}/keys`, { method: 'POST', body: { role: b.dataset.genkey } });
@@ -651,9 +651,6 @@ async function weddingsView(view) {
       }));
     };
     body.querySelector('.search').addEventListener('input', (e) => { wQ = e.target.value.toLowerCase().trim(); draw(); });
-    body.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => {
-      wSt = b.dataset.st; body.querySelectorAll('[data-st]').forEach((x) => x.classList.toggle('on', x === b)); draw();
-    }));
     draw();
   }
 
@@ -794,7 +791,8 @@ const SAMPLE_PHOTOS = ['couple', 'bride-portrait', 'bride-sisters', 'haldi-face'
 async function photosTab(el, d) {
   const w = d.wedding;
   const evName = Object.fromEntries(d.events.map((e) => [e.id, e.name]));
-  let filter = 'all';
+  let filter = 'all', selecting = false;
+  const sel = new Set();
   el.innerHTML = `
   <div class="upload-box">
     <div><b>Upload photos</b><p class="small muted">JPG, PNG, WebP or HEIC/HEIF. HEIC photos are converted to JPEG for gallery viewing. Faces are found automatically so guests can search with a selfie.${d.uploads ? ` <span class="upl-left">${uploadsLeftText(d.uploads)}</span>` : ''}</p></div>
@@ -808,19 +806,94 @@ async function photosTab(el, d) {
     <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button>
       <button class="chip-btn" data-f="picked">Client's favourites ${d.photos.filter((p) => p.picked).length}</button>
       ${d.events.map((e) => `<button class="chip-btn" data-f="${e.id}">${esc(e.name)} ${d.photos.filter((p) => p.event_id === e.id).length}</button>`).join('')}</div>
-    ${d.photos.some((p) => p.picked) ? '<button class="btn sm ghost" data-picklist>Download picks list</button>' : ''}
+    <div class="row-btns">${d.photos.some((p) => p.picked) ? '<button class="btn sm ghost" data-picklist>Download picks list</button>' : ''}
+    ${d.photos.length ? '<span class="small muted sel-tip">Drag across photos to select</span><button class="btn sm ghost" data-select>Select</button>' : ''}</div>
+  </div>
+  <div class="selbar" hidden role="region" aria-label="Selected photos">
+    <b data-selcount>0 selected</b>
+    <button class="btn sm ghost" data-selall>Select all</button>
+    <button class="btn sm ghost" data-selnone>Clear</button>
+    <button class="btn sm danger" data-seldel disabled>Delete</button>
+    <button class="btn sm ghost" data-seldone>Done</button>
   </div>
   <div id="grid"></div>`;
-  const grid = el.querySelector('#grid');
+  const grid = el.querySelector('#grid'), selbar = el.querySelector('.selbar');
+  const syncSel = () => {
+    grid.classList.toggle('selecting', selecting);
+    grid.querySelectorAll('.ph').forEach((f) => {
+      const on = sel.has(+f.dataset.id); f.classList.toggle('sel', on);
+      f.querySelector('.ph-check')?.setAttribute('aria-pressed', on);
+    });
+    selbar.hidden = !selecting;
+    el.querySelector('[data-selcount]').textContent = `${sel.size} selected`;
+    el.querySelector('[data-seldel]').disabled = !sel.size;
+    el.querySelector('[data-seldel]').textContent = sel.size ? `Delete ${sel.size}` : 'Delete';
+    const sb = el.querySelector('[data-select]'); if (sb) sb.hidden = selecting;
+  };
+  const toggle = (id) => { sel.has(id) ? sel.delete(id) : sel.add(id); selecting = true; syncSel(); };
+  // Drag to select (mouse or pen): a box drawn from where the press started; every photo it touches is added.
+  // A press that moves less than 6 px stays a normal click (open the photo, or toggle it while selecting).
+  let drag = null;
+  const dragTo = (x, y) => {
+    const sx = drag.x - scrollX, sy = drag.y - scrollY;
+    const l = Math.min(sx, x), t = Math.min(sy, y), r = Math.max(sx, x), b = Math.max(sy, y);
+    Object.assign(drag.box.style, { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px' });
+    sel.clear(); drag.base.forEach((id) => sel.add(id));
+    grid.querySelectorAll('.ph').forEach((f) => {
+      const q = f.getBoundingClientRect();
+      if (q.right > l && q.left < r && q.bottom > t && q.top < b) sel.add(+f.dataset.id);
+    });
+    syncSel();
+  };
+  const scrollLoop = () => {
+    if (!drag?.box) return;
+    const edge = 48, y = drag.cy, v = y < edge ? -(edge - y) / 2 : y > innerHeight - edge ? (y - innerHeight + edge) / 2 : 0;
+    if (v) { scrollBy(0, v); dragTo(drag.cx, drag.cy); }
+    drag.raf = requestAnimationFrame(scrollLoop);
+  };
+  grid.addEventListener('dragstart', (e) => e.preventDefault());
+  grid.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' || e.button !== 0 || e.target.closest('.ph-check') || !grid.querySelector('.ph')) return;
+    drag = { x: e.clientX + scrollX, y: e.clientY + scrollY, cx: e.clientX, cy: e.clientY, base: new Set(sel), box: null, id: e.pointerId };
+    addEventListener('pointermove', moveDrag); addEventListener('pointerup', endDrag); addEventListener('pointercancel', endDrag);
+  });
+  const eatClick = (c) => { c.stopPropagation(); c.preventDefault(); };
+  function moveDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.cx = e.clientX; drag.cy = e.clientY;
+    if (!drag.box) {
+      if (Math.hypot(e.clientX + scrollX - drag.x, e.clientY + scrollY - drag.y) < 6) return;
+      if (!grid.isConnected) { drag = null; return; }
+      drag.box = document.documentElement.appendChild(Object.assign(document.createElement('div'), { className: 'selbox' }));
+      selecting = true; document.body.classList.add('drag-selecting'); getSelection()?.removeAllRanges();
+      drag.raf = requestAnimationFrame(scrollLoop);
+    }
+    e.preventDefault(); dragTo(e.clientX, e.clientY);
+  }
+  function endDrag() {
+    removeEventListener('pointermove', moveDrag); removeEventListener('pointerup', endDrag); removeEventListener('pointercancel', endDrag);
+    if (!drag) return;
+    if (drag.box) {
+      drag.box.remove(); cancelAnimationFrame(drag.raf); document.body.classList.remove('drag-selecting');
+      // The click that follows a drag must not open or toggle a photo.
+      addEventListener('click', eatClick, true);
+      setTimeout(() => removeEventListener('click', eatClick, true), 0);
+    }
+    drag = null;
+  }
   const shown = () => d.photos.filter((p) => filter === 'all' || (filter === 'picked' ? p.picked : p.event_id === +filter));
   const draw = () => {
     const ps = shown();
     grid.innerHTML = ps.length ? gridHtml(ps, photoSrc, (p) => `
       ${p.picked ? '<span class="heart on" title="Couple picked this">♥</span>' : ''}
       ${p.id === w.cover_photo_id ? '<span class="ph-tag">Cover</span>' : ''}
-      <span class="ph-info">${p.face_count} face${p.face_count === 1 ? '' : 's'}${p.event_id ? ' · ' + esc(evName[p.event_id] || '') : ''}</span>`)
+      <span class="ph-info">${p.face_count} face${p.face_count === 1 ? '' : 's'}${p.event_id ? ' · ' + esc(evName[p.event_id] || '') : ''}</span>
+      <button type="button" class="ph-check" data-check="${p.id}" aria-label="Select photo ${esc(p.filename || p.id)}" aria-pressed="false"></button>`)
       : `<p class="muted">${d.photos.length ? 'No photos here.' : 'No photos yet. Upload the first ones above.'}</p>`;
+    grid.querySelectorAll('[data-check]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggle(+b.dataset.check); }));
+    syncSel();
     grid.querySelectorAll('[data-open]').forEach((img) => img.addEventListener('click', () => {
+      if (selecting) return toggle(+img.closest('.ph').dataset.id);
       const lb = lightbox(ps, +img.dataset.open, photoSrc, (p) => `
         <a class="btn sm ghost light" href="/api/photos/${p.id}/full?download=1" download>Download</a>
         <button class="btn sm ghost light" data-cover="${p.id}">Make cover</button>
@@ -836,6 +909,21 @@ async function photosTab(el, d) {
   el.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => {
     filter = b.dataset.f; el.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('on', x === b)); draw();
   }));
+  el.querySelector('[data-select]')?.addEventListener('click', () => { selecting = true; syncSel(); });
+  el.querySelector('[data-selall]').addEventListener('click', () => { shown().forEach((p) => sel.add(p.id)); syncSel(); });
+  el.querySelector('[data-selnone]').addEventListener('click', () => { sel.clear(); syncSel(); });
+  el.querySelector('[data-seldone]').addEventListener('click', () => { sel.clear(); selecting = false; syncSel(); });
+  el.querySelector('[data-seldel]').addEventListener('click', async (e) => {
+    const b = e.currentTarget, ids = [...sel], n = ids.length; if (!n) return;
+    if (!(await confirmBox(`Delete ${n} photo${n === 1 ? '' : 's'}? ${n === 1 ? 'It is' : 'They are'} removed from this project, its gallery and your storage. This cannot be undone.`, `Delete ${n}`))) return;
+    const release = holdUpdates(); b.disabled = true; b.textContent = 'Deleting…';
+    let done = 0;
+    try {
+      for (let i = 0; i < ids.length; i += 500) done += (await api(`/weddings/${w.id}/photos/delete`, { method: 'POST', body: { ids: ids.slice(i, i + 500) } })).deleted;
+      toast(`${done} photo${done === 1 ? '' : 's'} deleted`);
+    } catch (ex) { toast(done ? `${done} deleted. ${ex.message}` : ex.message, 'bad'); }
+    finally { release(); refresh(); }
+  });
   el.querySelector('[data-picklist]')?.addEventListener('click', () => {
     const rows = [['photo_id', 'file_name', 'function'], ...d.photos.filter((p) => p.picked).map((p) => [p.id, p.filename, evName[p.event_id] || ''])];
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -1286,7 +1374,7 @@ async function guestsTab(el, d) {
 const uploadsLeftText = (u) => {
   const n = (x) => x.toLocaleString('en-IN'), left = Math.max(0, u.upload_limit - u.uploads_used), room = Math.max(0, u.stored_limit - u.stored);
   const kind = u.lifetime ? 'free uploads' : 'uploads this period';
-  let t = `${n(u.stored)} of ${n(u.stored_limit)} photos stored · ${n(left)} of ${n(u.upload_limit)} ${kind} left.`;
+  let t = `${n(u.stored)} of ${n(u.stored_limit)} photo slots used (videos use one per 2 MB) · ${n(left)} of ${n(u.upload_limit)} ${kind} left.`;
   if (!left) t += u.lifetime ? ' Upgrade to upload more.' : ` Uploads renew on ${new Date(Date.parse(u.period_end + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10)}.`;
   else if (!room) t += u.lifetime ? ' Storage full. Upgrade to upload more.' : ' Storage full. Delete photos or upgrade to upload more.';
   else if (left <= u.upload_limit * 0.1 || room <= u.stored_limit * 0.1) t += ' Almost at your limit.';

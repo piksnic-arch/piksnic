@@ -55,10 +55,8 @@ try {
   await editing.locator('[name=client]').fill('Do not lose my unsaved work');
   const importing = await pageFor(owner, '/studio/imports');
   await importing.locator('[data-project]').selectOption(String(project.id));
-  await importing.getByRole('button', { name: 'Folder export' }).click();
   await writeFile(join(folder, 'pending.jpg'), original);
   await importing.locator('[data-files]').setInputFiles(folder);
-  await importing.getByRole('button', { name: 'Review import' }).click();
   let uploadStarted;
   const started = new Promise(resolve => { uploadStarted = resolve; });
   await importing.route(`**/api/weddings/${project.id}/imports`, async route => { uploadStarted(); await gate; await route.continue(); });

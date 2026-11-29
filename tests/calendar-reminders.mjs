@@ -89,8 +89,8 @@ try {
   assert(inside(moved), 'stays inside the page panel');
 
   // Mouse: drag by an empty part of the card body to the left and up (text itself is for typing in edit mode).
-  const lineBox = await page.getByText('Your personal assistant, right on WhatsApp.').boundingBox(), cb0 = await card.boundingBox();
-  const b = { x: cb0.x + cb0.width - 90, y: lineBox.y };
+  const logoBox = await card.locator('.wa-logo').boundingBox();
+  const b = { x: logoBox.x, y: logoBox.y + 4 };
   await page.mouse.move(b.x + 10, b.y + 5);
   await page.mouse.down();
   await page.mouse.move(b.x + 10 - 100, b.y + 5 - 80, { steps: 10 });
@@ -142,10 +142,10 @@ try {
   const grip = await page.locator('[data-reminder-resize]').boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
-  await page.mouse.move(grip.x - 250, grip.y + 120, { steps: 10 });
+  await page.mouse.move(grip.x - 120, grip.y + 120, { steps: 10 });
   await page.mouse.up();
   const after = await rel();
-  assert(after.w < before.w - 200 && after.h > before.h + 100, `resized: ${JSON.stringify([before, after])}`);
+  assert(after.w < before.w - 100 && after.h > before.h + 100, `resized: ${JSON.stringify([before, after])}`);
   assert(Math.abs(after.x - before.x) < 3 && Math.abs(after.y - before.y) < 3, 'resizing does not move the card');
   await settle(); await page.reload(); await card.waitFor();
   const afterReload = await rel();
@@ -238,10 +238,10 @@ try {
   const m4 = await measure();
   assert(Math.abs(m4.logo - m0.logo) < 1, 'reset size restores normal scale');
   // Bigger, easy-to-see Coming soon badge.
-  const badge = await page.locator('.reminder-card .badge').evaluate((el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return { size: parseFloat(cs.fontSize), bg: cs.backgroundColor, h: r.height, text: el.textContent }; });
+  const badge = await page.locator('.reminder-card .badge').evaluate((el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return { size: parseFloat(cs.fontSize), color: cs.color, h: r.height, text: el.textContent }; });
   assert.equal(badge.text, 'Coming soon');
-  assert(badge.size >= 15 && badge.h >= 30, `badge big: ${JSON.stringify(badge)}`);
-  assert.equal(badge.bg, 'rgb(37, 211, 102)', 'badge is WhatsApp green');
+  assert(badge.size >= 13 && badge.h >= 30, `badge easy to see: ${JSON.stringify(badge)}`);
+  assert.equal(badge.color, 'rgb(255, 255, 255)', 'badge text is white like the app');
   // The owner's layout is what every customer sees.
   {
     const hb = await handle.boundingBox();

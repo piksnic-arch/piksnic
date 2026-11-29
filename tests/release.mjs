@@ -39,7 +39,8 @@ try {
   await writeFile(config, JSON.stringify({
     name: 'piksnic-isolated-release-check', main: resolve('.release-dist/_worker.js'),
     compatibility_date: '2026-09-01', compatibility_flags: ['nodejs_compat'],
-    vars: { GOOGLE_CLIENT_ID: '' },
+    // Videos need a bucket: RELEASE_TEST_S3=1 uses the local synthetic SeaweedFS bucket (never real credentials).
+    vars: { GOOGLE_CLIENT_ID: '', ...(process.env.RELEASE_TEST_S3 ? { S3_ENDPOINT: 'http://127.0.0.1:9100', S3_BUCKET: 'piksnic-video-test', S3_ACCESS_KEY_ID: 'synthetic', S3_SECRET_ACCESS_KEY: 'syntheticvideo' } : {}) },
     assets: { directory: resolve('.release-dist'), binding: 'ASSETS', run_worker_first: true },
     d1_databases: [{ binding: 'DB', database_name: 'release-check-only', database_id: 'release-check-only', migrations_dir: resolve('migrations') }]
   }), { mode: 0o600 });

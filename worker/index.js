@@ -417,6 +417,28 @@ async function s3Delete(env, keys) {
     if (!r.ok || /<Error(?:\s|>)/.test(result)) { console.error('storage delete failed', r.status); throw new HttpError(502, 'The photos could not be removed from storage. Please try again.'); }
   }
 }
+// Says whether the bucket accepts a write, without revealing any key: which values are set, the endpoint's shape and
+// the bucket's own error code. Cached a minute so it cannot be used to hammer the bucket.
+let lastCheck = null;
+async function storageCheck(env) {
+  if (lastCheck && Date.now() - lastCheck.at < 60000) return lastCheck.result;
+  const set = { endpoint: !!env.S3_ENDPOINT, bucket: !!env.S3_BUCKET, access_key: !!env.S3_ACCESS_KEY_ID, secret_key: !!env.S3_SECRET_ACCESS_KEY };
+  const result = { configured: s3On(env), set };
+  try { const u = new URL(env.S3_ENDPOINT || ''); result.endpoint_r2 = /^[0-9a-f]{32}\.(?:[a-z]+\.)?r2\.cloudflarestorage\.com$/.test(u.host); result.endpoint_path = u.pathname !== '/' && u.pathname !== ''; } catch { result.endpoint_r2 = false; }
+  result.bucket_name = env.S3_BUCKET ? String(env.S3_BUCKET).slice(0, 63) : '';
+  result.access_key_length = String(env.S3_ACCESS_KEY_ID || '').length;
+  result.secret_key_length = String(env.S3_SECRET_ACCESS_KEY || '').length;
+  if (result.configured) {
+    try {
+      const r = await s3(env, 'PUT', 'health/check.txt', { body: enc.encode('ok'), headers: { 'content-type': 'text/plain' } });
+      const text = r.ok ? '' : await r.text();
+      result.write = { status: r.status, code: (text.match(/<Code>([^<]{1,80})<\/Code>/) || [])[1] || '' };
+      if (r.ok) await s3(env, 'DELETE', 'health/check.txt');
+    } catch (e) { result.write = { status: 0, code: String(e?.message || e).slice(0, 120) }; }
+  }
+  lastCheck = { at: Date.now(), result };
+  return result;
+}
 const blobKeys = (rows) => rows.filter((r) => r.blob_key && !r.blob_key.startsWith('demo:')).flatMap((r) => [`${r.blob_key}-full.jpg`, `${r.blob_key}-thumb.jpg`]);
 // Removes these photos' files from the bucket (before their rows are deleted).
 async function dropFiles(env, rows) {
@@ -1548,6 +1570,34 @@ async function deletePhoto(env, user, id) {
   return json({ ok: true });
 }
 
+// Several photos of one project at once: files leave the bucket first, then their rows (90 per query, under D1's 100-variable limit).
+async function deletePhotos(req, env, user, wid) {
+  requirePhotographer(user);
+  const w = await env.DB.prepare('SELECT id FROM weddings WHERE id = ? AND studio_id = ?').bind(wid, user.studio_id).first();
+  need(w, 404, 'Project not found');
+  const b = await body(req);
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  need(ids.length && ids.length <= 500, 400, 'Choose between 1 and 500 photos to delete');
+  let deleted = 0;
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90), q = part.map(() => '?').join(',');
+    const rows = (await env.DB.prepare(`SELECT id, blob_key FROM photos WHERE wedding_id = ? AND id IN (${q})`).bind(wid, ...part).all()).results;
+    if (!rows.length) continue;
+    await dropFiles(env, rows);
+    const own = rows.map((r) => r.id), oq = own.map(() => '?').join(',');
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM photo_blobs WHERE photo_id IN (${oq})`).bind(...own),
+      env.DB.prepare(`DELETE FROM faces WHERE photo_id IN (${oq})`).bind(...own),
+      env.DB.prepare(`DELETE FROM picks WHERE photo_id IN (${oq})`).bind(...own),
+      env.DB.prepare(`DELETE FROM guest_matches WHERE photo_id IN (${oq})`).bind(...own),
+      env.DB.prepare(`UPDATE weddings SET cover_photo_id = NULL WHERE id = ? AND cover_photo_id IN (${oq})`).bind(wid, ...own),
+      env.DB.prepare(`DELETE FROM photos WHERE id IN (${oq})`).bind(...own),
+    ]);
+    deleted += own.length;
+  }
+  return json({ ok: true, deleted });
+}
+
 async function servePhoto(req, env, user, id, kind, url, ctx) {
   need(kind === 'full' || kind === 'thumb', 404, 'Not found');
   // Only a logged-in person with live access gets the file; the address alone is never enough.
@@ -1931,6 +1981,7 @@ async function api(req, env, url, ctx) {
   }
   if (p === '/photos' && m === 'GET') return allPhotos(env, user);
   if (p === '/storage' && m === 'GET') return storage(env, user);
+  if (p === '/storage/check' && m === 'GET') return json(await storageCheck(env));
   // Local tests only (never set on the live site): change the logged-in photographer's plan as a payment would.
   if (p === '/dev/plan' && m === 'POST' && env.DEV_PLAN_TOOLS === '1') { requirePhotographer(user); const b = await body(req); await applyPlan(env, user.studio_id, b.kind, b); return json(usageJson(await uploadsOf(env, user.studio_id))); }
   if (p === '/weddings' && m === 'POST') return createWedding(req, env, user);
@@ -1940,6 +1991,7 @@ async function api(req, env, url, ctx) {
     if (m === 'PATCH') return updateWedding(req, env, user, wid);
     if (m === 'DELETE') return deleteWedding(env, user, wid);
   }
+  if ((r = p.match(/^\/weddings\/(\d+)\/photos\/delete$/)) && m === 'POST') return deletePhotos(req, env, user, +r[1]);
   if ((r = p.match(/^\/weddings\/(\d+)\/(events|tasks|payments|photos|reopen-picks)$/))) {
     const wid = parseInt(r[1], 10), what = r[2];
     if (what === 'events' && m === 'POST') return createEvent(req, env, user, wid);

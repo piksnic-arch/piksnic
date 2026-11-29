@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Personal assistant">
+  <rect width="64" height="64" rx="15" fill="#22324a"/>
+  <g fill="#fafafa">
+    <circle cx="19" cy="35" r="8.5"/>
+    <circle cx="30" cy="27.5" r="11"/>
+    <circle cx="38" cy="34" r="7"/>
+    <rect x="11" y="34" width="32" height="11" rx="5.5"/>
+  </g>
+  <circle cx="23.5" cy="33" r="2.4" fill="#22324a"/>
+  <circle cx="30.5" cy="33" r="2.4" fill="#22324a"/>
+  <path d="M18 38.5 Q27 44.5 37 38.5" fill="none" stroke="#22324a" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="37.5" y="26" width="13" height="22" rx="2.5" fill="#8cc4f5" stroke="#22324a" stroke-width="3"/>
+  <circle cx="41.5" cy="30" r="1.4" fill="#22324a"/>
+  <rect x="45" y="32.5" width="11" height="8.5" rx="4.25" fill="#fafafa" stroke="#22324a" stroke-width="3"/>
+</svg>
