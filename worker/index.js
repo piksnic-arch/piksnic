@@ -5,6 +5,7 @@ import { fetchImportSource } from './imports.js';
 import { packageInfo, packageRoute } from './packages.js';
 import { eventCloudRoute, cloudReminders } from './event-cloud.js';
 import { liveRoute, liveLog } from './live.js';
+import { fastUploadRoute } from './fast-upload.js';
 import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
 import { clientIp, rateLimit, clearLimit, mailOn, sendEmail, emailLayout, siteOrigin, trashPhotos, trashProject, restorePhotos, listTrash, maintenance, backupStatus } from './launch.js';
 // Keep the Worker self-contained: the publishing target uploads one ES module.
@@ -412,6 +413,21 @@ async function s3(env, method, key, { body, query = '', headers = {} } = {}) {
   h.authorization = `AWS4-HMAC-SHA256 Credential=${env.S3_ACCESS_KEY_ID}/${scope}, SignedHeaders=${names.join(';')}, Signature=${sig}`;
   delete h.host;
   return fetch(`${base.origin}${path}${query ? '?' + query : ''}`, { method, headers: h, body });
+}
+// A presigned URL (AWS Signature V4, query form) so the browser can PUT one file straight into the bucket.
+// The content type is signed, so the browser must send exactly that header.
+async function s3Presign(env, method, key, { expires = 3600, type } = {}) {
+  const region = env.S3_REGION || 'auto', base = new URL(env.S3_ENDPOINT);
+  const path = `${base.pathname.replace(/\/$/, '')}/${env.S3_BUCKET}/${key.split('/').map(encodeURIComponent).join('/')}`;
+  const amz = new Date().toISOString().replace(/[-:]|\.\d{3}/g, ''), day = amz.slice(0, 8), scope = `${day}/${region}/s3/aws4_request`;
+  const h = { host: base.host, ...(type ? { 'content-type': type } : {}) }, names = Object.keys(h).sort();
+  const q = { 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${env.S3_ACCESS_KEY_ID}/${scope}`, 'X-Amz-Date': amz, 'X-Amz-Expires': String(expires), 'X-Amz-SignedHeaders': names.join(';') };
+  const query = Object.keys(q).sort().map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(q[k])}`).join('&');
+  const canonical = [method, path, query, names.map((n) => `${n}:${h[n]}\n`).join(''), names.join(';'), 'UNSIGNED-PAYLOAD'].join('\n');
+  let k = await hmac('AWS4' + env.S3_SECRET_ACCESS_KEY, day);
+  for (const part of [region, 's3', 'aws4_request']) k = await hmac(k, part);
+  const sig = hex(await hmac(k, ['AWS4-HMAC-SHA256', amz, scope, await sha256Hex(canonical)].join('\n')));
+  return `${base.origin}${path}?${query}&X-Amz-Signature=${sig}`;
 }
 async function s3Put(env, key, data, type = 'image/jpeg') {
   const r = await s3(env, 'PUT', key, { body: data, headers: { 'content-type': type } });
@@ -1090,7 +1106,7 @@ async function eventsWithCrew(env, weddingIds) {
 }
 async function photoList(env, weddingId) {
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.event_id, p.width, p.height, p.face_count, p.filename, p.folder_path,
+    `SELECT p.id, p.event_id, p.width, p.height, p.face_count, p.faces_pending, p.filename, p.folder_path,
             EXISTS(SELECT 1 FROM picks k WHERE k.wedding_id = p.wedding_id AND k.photo_id = p.id) AS picked
      FROM photos p WHERE p.wedding_id = ? ORDER BY p.id`
   ).bind(weddingId).all();
@@ -1509,10 +1525,10 @@ async function uploadPhoto(req, env, user, wid, original = false, live = null) {
   need(Number(req.headers.get('content-length') || 0) <= maxBytes + origMax + 450_000, 413, 'Photo is too large for the configured storage');
   let form;
   try { form = await req.formData(); } catch { throw new HttpError(400, 'Please upload a photo using the upload form.'); }
-  form.delete('_import_path'); form.delete('_content_hash'); form.delete('_faces_pending');
-  // Live uploads (camera relay or desktop folder sync) skip files this project already has.
+  form.delete('_import_path'); form.delete('_content_hash'); form.delete('_faces_pending'); form.delete('_stored_key');
+  // Every photo upload (browser, camera relay or desktop folder sync) skips files this project already has.
   const via = live ? live.via : (!original && form.get('live') === 'folder' ? 'folder' : '');
-  const contentHash = via && /^[a-f0-9]{64}$/.test(String(form.get('content_hash') || '')) ? String(form.get('content_hash')) : '';
+  const contentHash = (via || !original) && /^[a-f0-9]{64}$/.test(String(form.get('content_hash') || '')) ? String(form.get('content_hash')) : '';
   form.delete('live'); form.delete('content_hash');
   if (live) form.set('event_id', String(live.eventId || ''));
   if (via === 'folder') await needFeature(env, w.studio_id, 'live');
@@ -1524,7 +1540,8 @@ async function uploadPhoto(req, env, user, wid, original = false, live = null) {
     }
     form.set('_content_hash', contentHash);
   }
-  if (via && form.get('faces_failed') === '1') form.set('_faces_pending', '1');
+  // Faces not found yet (scan failed, or left for the background scan after upload).
+  if (form.get('faces_failed') === '1') form.set('_faces_pending', '1');
   const full = form.get('full'), thumb = form.get('thumb');
   need(full && thumb && typeof full.arrayBuffer === 'function' && typeof thumb.arrayBuffer === 'function', 400, 'Missing photo');
   need(full.size <= maxBytes && thumb.size <= 400_000, 413, 'Photo is too large for the configured storage');
@@ -1626,10 +1643,12 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
   try { faces = JSON.parse(form.get('faces') || '[]'); } catch { faces = []; }
   faces = Array.isArray(faces) ? faces.slice(0, 60).map(b64ToDescriptor) : [];
   // Files go to the cloud bucket first, so a photo row never exists without its files.
-  const key = s3On(env) ? `photos/${w.studio_id}/${wid}/${randomHex(12)}` : '';
+  // _stored_key: the browser already put the files in the bucket (direct upload, see worker/fast-upload.js).
+  const stored = form.get('_stored_key') || '';
+  const key = stored || (s3On(env) ? `photos/${w.studio_id}/${wid}/${randomHex(12)}` : '');
   let p, origBytes = 0;
   try {
-  if (key) {
+  if (key && !stored) {
     const origFile = form.get('_orig');
     if (origFile) origBytes = origFile.size;
     const writes = await Promise.allSettled([s3Put(env, `${key}-full.jpg`, fullBuf, form.get('_original_mime') || 'image/jpeg'), s3Put(env, `${key}-thumb.jpg`, thumbBuf),
@@ -2153,6 +2172,9 @@ async function api(req, env, url, ctx) {
   if (packageResponse) return packageResponse;
   const toolResponse = await toolsRoute(req, env, user, p, { json, need, requirePhotographer, randomHex });
   if (toolResponse) return toolResponse;
+  const fastResponse = await fastUploadRoute(req, env, user, p, { need, json, body, str, int, HttpError, ownWedding, requirePhotographer, needFeature, packageInfo, uploadsOf,
+    s3On, s3, s3Delete, s3Presign, randomHex, reserveMedia, cloudHold, releaseMedia, savePhoto, jpegDimensions, liveLog, ORIGINAL_MAX });
+  if (fastResponse) return fastResponse;
   if ((r = p.match(/^\/weddings\/(\d+)\/imports$/)) && m === 'POST') return uploadPhoto(req, env, user, +r[1], true);
   if (p === '/overview' && m === 'GET') return overview(env, user);
   if (p === '/studio' && m === 'PATCH') return updateStudio(req, env, user);

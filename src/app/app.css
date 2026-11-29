@@ -224,6 +224,9 @@ a.row:hover{background:rgba(0,0,0,.025)}
 .progress .bar{height:6px;background:var(--sand);border-radius:99px;overflow:hidden}
 .progress .bar i{display:block;height:100%;width:0;background:var(--ink);transition:width .3s}
 .progress p{font-size:12.5px;color:var(--mute);margin-top:6px}
+.progress .upl-detail:empty,.progress .upl-actions:empty{display:none}
+.progress .upl-actions{margin-top:8px}
+.upload-box.drag{border-color:var(--ink);background:var(--sand)}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
 .ph{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:var(--sand)}
 .ph img{width:100%;height:100%;object-fit:cover;cursor:zoom-in;transition:transform .4s}

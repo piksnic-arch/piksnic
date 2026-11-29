@@ -802,12 +802,14 @@ async function photosTab(el, d) {
   const sel = new Set();
   el.innerHTML = `
   <div class="upload-box">
-    <div><b>Upload photos</b><p class="small muted">JPG, PNG, WebP or HEIC/HEIF. HEIC photos are converted to JPEG for gallery viewing. Faces are found automatically so guests can search with a selfie.${d.uploads ? ` <span class="upl-left">${uploadsLeftText(d.uploads)}</span>` : ''}</p></div>
+    <div><b>Upload photos</b><p class="small muted">Drop photos or a whole folder here: JPG, PNG, WebP or HEIC/HEIF. Photos are compressed to sharp 4K copies on your computer and uploaded many at a time; originals are kept for downloads. Photos already in this project are skipped. Faces are found in the background so guests can search with a selfie.${d.uploads ? ` <span class="upl-left">${uploadsLeftText(d.uploads)}</span>` : ''}</p></div>
     <select class="upl-ev" aria-label="Section" ${d.events.length ? '' : 'hidden'}>${d.events.length ? '' : '<option value="">No section</option>'}${d.events.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select>
+    <label class="btn ghost" tabindex="0" role="button">Choose folder<input type="file" webkitdirectory multiple hidden class="upl upl-dir" /></label>
     <label class="btn dark" tabindex="0" role="button">Choose photos<input type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,image/heif" multiple hidden class="upl" /></label>
     ${!d.photos.length && location.search.includes('samples') ? '<button class="btn ghost" data-sample>Add sample photos</button>' : ''}
   </div>
-  <div class="progress" hidden><div class="bar"><i></i></div><p role="status" aria-live="polite"></p></div>
+  <p class="note upl-resume" hidden></p>
+  <div class="progress" hidden><div class="bar"><i></i></div><p role="status" aria-live="polite"></p><p class="upl-detail"></p><div class="row-btns upl-actions"></div></div>
   ${d.photos.length ? '<p class="small muted">Missing selfie search results? <button class="btn sm ghost" data-scan-faces>Re-scan faces</button> Scans this project’s photos again without using upload credits.</p>' : ''}
   <div class="toolbar">
     <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button>
@@ -982,42 +984,85 @@ async function photosTab(el, d) {
     a.download = `${w.couple.replace(/\W+/g, '-')}-picks.csv`; a.click();
   });
 
-  const upload = async (files) => {
-    const releaseUpdate = holdUpdates();
-    try {
-    const prog = el.querySelector('.progress'), bar = prog.querySelector('i'), txt = prog.querySelector('p');
+  // High-speed upload (src/app/uploader.js): keeps running while you switch tabs; this panel re-attaches to it.
+  const upl = await import('../uploader.js');
+  const prog = el.querySelector('.progress');
+  const n = (x) => x.toLocaleString('en-IN');
+  const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.max(1, Math.round(s))} s`);
+  const drawUpload = (up) => {
+    if (!el.isConnected) return;
+    const t = up.stats(), f = upl.faceStatus(), handled = t.done + t.duplicates + t.failed;
     prog.hidden = false;
-    el.querySelectorAll('.upload-box button, .upload-box label, .upload-box select').forEach((x) => x.classList.add('disabled'));
-    txt.textContent = 'Getting face recognition ready…';
-    const { preparePhoto, loadFaces } = await import('../faces.js');
-    try { await loadFaces(); } catch { toast('Face recognition could not start. Photos will upload without it.', 'bad'); }
-    const eventId = el.querySelector('.upl-ev').value;
-    let ok = 0, faces = 0, unindexed = 0;
-    for (let n = 0; n < files.length; n++) {
-      const f = files[n];
-      txt.textContent = `Uploading ${n + 1} of ${files.length} · finding faces…`;
-      bar.style.width = `${(n / files.length) * 100}%`;
-      try {
-        const p = await preparePhoto(f.file || f);
-        const form = new FormData();
-        form.append('full', p.full, 'full.jpg'); form.append('thumb', p.thumb, 'thumb.jpg');
-        form.append('faces', JSON.stringify(p.faces)); form.append('width', p.width); form.append('height', p.height);
-        form.append('filename', f.name); form.append('event_id', eventId);
-        // The untouched original goes along for full-quality downloads (JPEG, PNG, WebP, HEIC up to 35 MB).
-        const raw = f.file || f;
-        if (raw instanceof Blob && raw.size <= 35 * 1024 * 1024 && /^image\/(jpeg|png|webp|heic|heif|avif)$/.test(raw.type || '')) form.append('original', raw, f.name);
-        await api(`/weddings/${w.id}/photos`, { method: 'POST', form });
-        ok++; faces += p.faces.length; if (p.faceError) unindexed++;
-      } catch (ex) {
-        if (ex.status === 403) { toast(`${ex.message} ${files.length - n} photo${files.length - n === 1 ? ' was' : 's were'} not uploaded.`, 'bad'); break; }
-        toast(`${f.name}: ${ex.message}`, 'bad');
-      }
-    }
-    bar.style.width = '100%';
-    toast(`${ok} photo${ok === 1 ? '' : 's'} uploaded · ${faces} faces found${unindexed ? ` · ${unindexed} could not be scanned. Use Re-scan faces before sharing selfie search.` : ''}`, unindexed ? 'bad' : undefined);
-    refresh();
-    } finally { releaseUpdate(); }
+    prog.querySelector('i').style.width = `${t.total ? (handled / t.total) * 100 : 0}%`;
+    const parts = [];
+    if (t.remaining) parts.push(up.stopped ? up.stopped : up.paused ? `Paused · ${n(handled)} of ${n(t.total)} done` : `Uploading ${n(handled)} of ${n(t.total)}`);
+    else parts.push(t.done || !t.duplicates ? `${n(t.done)} photo${t.done === 1 ? '' : 's'} uploaded in ${dur(t.seconds)}` : 'Nothing new to upload');
+    if (t.duplicates) parts.push(`${n(t.duplicates)} already here, skipped`);
+    if (t.failed) parts.push(`${n(t.failed)} failed`);
+    if (t.retrying && t.remaining) parts.push(`${n(t.retrying)} retrying`);
+    if (navigator.onLine === false) parts.push('waiting for internet');
+    if (t.remaining && t.mbps > 0.05) parts.push(`${t.mbps.toFixed(1)} MB/s`);
+    if (t.eta) parts.push(`about ${dur(t.eta)} left`);
+    prog.querySelector('p').textContent = parts.join(' · ');
+    const more = [];
+    if (t.originalsLeft) more.push(`Saving originals for downloads: ${n(t.originalsDone)} done, ${n(t.originalsLeft)} to go`);
+    else if (t.originalsDone) more.push(`${n(t.originalsDone)} originals saved`);
+    if (f.waiting) more.push(`Finding faces in the background: ${n(f.waiting)} to go`);
+    else if (t.facesDone) more.push('Faces found');
+    prog.querySelector('.upl-detail').textContent = more.join(' · ');
+    const busy = up.busy();
+    prog.querySelector('.upl-actions').innerHTML = (busy ? `<button class="btn sm ghost" data-up="${up.paused ? 'resume' : 'pause'}">${up.paused ? 'Resume' : 'Pause'}</button><button class="btn sm ghost" data-up="cancel">Cancel</button>` : '')
+      + (t.failed ? `<button class="btn sm ghost" data-up="retry">Retry ${n(t.failed)} failed</button>` : '');
+    // The grid shows the new photos once the display copies are in (originals and faces keep going).
+    if (!t.remaining && up.shown !== t.done + t.duplicates) { up.shown = t.done + t.duplicates; if (!up.refreshed && t.done) { up.refreshed = true; setTimeout(refresh, 400); } }
+    if (busy && !up.release) up.release = holdUpdates();
+    if (!busy && !f.waiting && up.release) { up.release(); up.release = null; }
   };
+  let live = upl.currentUploader(w.id);
+  const attach = (up) => { live = up; up.listener = () => drawUpload(up); drawUpload(up); };
+  if (live) attach(live);
+  const offFaces = upl.onFaces(() => { if (!el.isConnected) return offFaces(); if (live) drawUpload(live); });
+  prog.querySelector('.upl-actions').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-up]')?.dataset.up; if (!a || !live) return;
+    if (a === 'pause') live.pause(); else if (a === 'resume') live.resume(); else if (a === 'retry') live.retryFailed();
+    else if (a === 'cancel') { live.cancel(); toast('Upload cancelled. Photos already uploaded stay in the project.'); }
+  });
+  const upload = (files) => {
+    files = files.filter((f) => /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name || '') || /^image\//.test((f.file || f).type || ''));
+    if (!files.length) return toast('No photos found there. Choose JPG, PNG, WebP or HEIC photos.', 'bad');
+    upl.forgetInterrupted(w.id);
+    el.querySelector('.upl-resume').hidden = true;
+    const up = upl.uploaderFor(w.id, { onChange: (s) => s.listener?.() });
+    up.refreshed = false;
+    up.add(files, { eventId: el.querySelector('.upl-ev').value });
+    attach(up);
+  };
+  const was = upl.interruptedUpload(w.id);
+  if (was) {
+    const box = el.querySelector('.upl-resume');
+    box.hidden = false;
+    box.innerHTML = `An upload here stopped before it finished (${n(was.done)} of ${n(was.total)} photos done). Choose the same photos again to finish it: photos already uploaded are skipped and only the rest are sent. <button class="btn sm ghost" data-forget>Dismiss</button>`;
+    box.querySelector('[data-forget]').onclick = () => { upl.forgetInterrupted(w.id); box.hidden = true; };
+  }
+  // Photos whose faces were not found yet (closed tab, camera uploads) are scanned quietly while this tab is open.
+  const pendingFaces = d.photos.filter((p) => p.faces_pending).map((p) => ({ id: p.id, source: null }));
+  if (pendingFaces.length && !live?.busy()) upl.queueFaces(pendingFaces);
+  const box = el.querySelector('.upload-box');
+  box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('drag'); });
+  box.addEventListener('dragleave', () => box.classList.remove('drag'));
+  box.addEventListener('drop', async (e) => {
+    e.preventDefault(); box.classList.remove('drag');
+    const files = [], entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    const walk = async (en, depth = 0) => {
+      if (en.isFile) files.push(await new Promise((res, rej) => en.file(res, rej)));
+      else if (en.isDirectory && depth < 5) {
+        const r = en.createReader();
+        for (let batch; (batch = await new Promise((res, rej) => r.readEntries(res, rej))).length;) for (const x of batch) await walk(x, depth + 1);
+      }
+    };
+    if (entries.length) for (const en of entries) await walk(en); else files.push(...e.dataTransfer.files);
+    upload(files);
+  });
   el.querySelector('[data-scan-faces]')?.addEventListener('click', async (e) => {
     const button = e.currentTarget, release = holdUpdates(); button.disabled = true;
     const prog = el.querySelector('.progress'), text = prog.querySelector('p'), bar = prog.querySelector('i'); prog.hidden = false;
@@ -1039,10 +1084,10 @@ async function photosTab(el, d) {
     } catch (ex) { text.textContent = ex.message; toast(ex.message, 'bad'); }
     finally { button.disabled = false; release(); }
   });
-  el.querySelector('.upload-box label').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.querySelector('.upl').click(); }
-  });
-  el.querySelector('.upl').addEventListener('change', (e) => { const fs = [...e.target.files]; if (fs.length) upload(fs); });
+  el.querySelectorAll('.upload-box label').forEach((l) => l.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); l.querySelector('input').click(); }
+  }));
+  el.querySelectorAll('.upl').forEach((i) => i.addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) upload(fs); }));
   el.querySelector('[data-sample]')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Loading samples…';
     const files = [];

@@ -1,11 +1,12 @@
 // Project → Live tab: Live Camera Upload.
 // 1. Camera logins for direct camera-to-cloud upload over FTP/FTPS (through the camera relay, see relay/).
 // 2. Desktop folder sync: Chrome/Edge watches a folder (memory card, tethering or camera software output)
-//    and uploads every new photo with faces found in the browser. Duplicates are skipped by file hash.
+//    and uploads every new photo through the high-speed uploader (faces found in the background). Duplicates are skipped by file hash.
 // 3. The live feed, refreshed every few seconds, and face scanning for photos the relay could not scan.
 import { api, esc, toast, modal, confirmBox, copyText, field } from '../ui.js';
 import { holdUpdates } from '../updates.js';
 import { CAMERAS, SETUP, TIPS, fillStep } from '../live-cameras.js';
+import { createUploader } from '../uploader.js';
 
 const PHOTO_EXT = /\.(jpe?g|png|webp|heic|heif)$/i;
 const ago = (ms) => {
@@ -32,12 +33,11 @@ async function kv(key, value) {
     req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error);
   });
 }
-const sha256 = async (blob) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 // ---------- desktop folder sync (one at a time; keeps running while you move around the dashboard) ----------
 export const sync = {
   wid: 0, project: '', eventId: '', dir: null, running: false, paused: '', timer: 0, release: null,
-  seen: new Set(), sizes: new Map(), queue: [], retry: new Map(), current: '',
+  seen: new Set(), inflight: new Set(), sizes: new Map(), queue: [], retry: new Map(), current: '',
   counts: { uploaded: 0, duplicates: 0, failed: 0, faces: 0 }, listeners: new Set(),
   emit() { this.listeners.forEach((f) => f()); },
 };
@@ -59,7 +59,7 @@ async function scanFolder() {
     for await (const [path, h] of walk(sync.dir)) {
       const f = await h.getFile();
       const key = `${path}|${f.size}|${f.lastModified}`;
-      if (sync.seen.has(key) || sync.queue.some((q) => q.key === key) || sync.current === key) continue;
+      if (sync.seen.has(key) || sync.queue.some((q) => q.key === key) || sync.inflight.has(key)) continue;
       // Wait until the file has stopped growing (the camera or card reader may still be writing it).
       if (now - f.lastModified < 2000 || sync.sizes.get(path) !== f.size) { sync.sizes.set(path, f.size); continue; }
       if ((sync.retry.get(key)?.at || 0) > now) continue;
@@ -73,52 +73,46 @@ async function scanFolder() {
   pump();
 }
 
-let pumping = false;
-async function pump() {
-  if (pumping) return; pumping = true;
-  const { preparePhoto, loadFaces } = await import('../faces.js');
-  loadFaces().catch(() => {});
-  try {
-    while (sync.running && !sync.paused && sync.queue.length) {
-      const item = sync.queue.shift();
-      sync.current = item.key; sync.emit();
-      const r = await sendOne(item, preparePhoto);
-      sync.current = '';
+// Up to 4 photos at once through the high-speed uploader (src/app/uploader.js): 4K copy straight to the bucket,
+// original afterwards, faces in the background. Failed photos are tried again later.
+let pumping = 0;
+function pump() {
+  while (pumping < 4 && sync.running && !sync.paused && sync.queue.length) {
+    const item = sync.queue.shift();
+    pumping++; sync.inflight.add(item.key); sync.current = item.key; sync.emit();
+    sendOne(item).then(async (r) => {
       if (r === 'done') { sync.seen.add(item.key); sync.retry.delete(item.key); await kv(`seen:${sync.wid}`, [...sync.seen]).catch(() => {}); }
       else if (r === 'skip') { sync.seen.add(item.key); sync.counts.failed++; }
       else { // retry later: 5 s, 10 s, 20 s … up to 5 minutes
         const n = (sync.retry.get(item.key)?.n || 0) + 1;
         sync.retry.set(item.key, { n, at: Date.now() + Math.min(300_000, 5000 * 2 ** (n - 1)) });
       }
-      sync.emit();
-    }
-  } finally { pumping = false; }
+    }).finally(() => { pumping--; sync.inflight.delete(item.key); if (!pumping) sync.current = ''; sync.emit(); pump(); });
+  }
 }
 
-async function sendOne(item, preparePhoto) {
+function folderUploader() {
+  if (!sync.up || sync.up.wid !== sync.wid) {
+    sync.up = createUploader({ wid: sync.wid, via: 'folder' });
+    sync.up.onFaces = (it, n) => { if (n > 0) { sync.counts.faces += n; sync.emit(); } };
+  }
+  return sync.up;
+}
+
+async function sendOne(item) {
   let file;
   try { file = await item.handle.getFile(); } catch { return 'skip'; }
   const name = item.path.split('/').pop();
-  try {
-    const hash = await sha256(file);
-    const p = await preparePhoto(file);
-    const form = new FormData();
-    form.append('full', p.full, 'full.jpg'); form.append('thumb', p.thumb, 'thumb.jpg');
-    form.append('faces', JSON.stringify(p.faces)); form.append('width', p.width); form.append('height', p.height);
-    form.append('filename', name); form.append('event_id', sync.eventId);
-    form.append('live', 'folder'); form.append('content_hash', hash);
-    if (p.faceError) form.append('faces_failed', '1');
-    if (file.size <= 35 * 1024 * 1024 && /^image\/(jpeg|png|webp|heic|heif|avif)$/.test(file.type || '')) form.append('original', file, name);
-    const out = await api(`/weddings/${sync.wid}/photos`, { method: 'POST', form });
-    if (out.duplicate) sync.counts.duplicates++; else { sync.counts.uploaded++; sync.counts.faces += p.faces.length; }
-    return 'done';
-  } catch (e) {
-    if (e.status === 403) { sync.paused = e.message; return 'retry'; }
-    if ([400, 404, 413, 415].includes(e.status)) { toast(`${name}: ${e.message}`, 'bad'); return 'skip'; }
-    if (e.status) return 'retry';
-    // A file that cannot be decoded is skipped; a network problem is retried.
-    return navigator.onLine === false || /fetch|network/i.test(e.message) ? 'retry' : (toast(`${name}: ${e.message}`, 'bad'), 'skip');
-  }
+  const [it] = folderUploader().add([{ name, file }], { eventId: sync.eventId });
+  const r = await it.promise;
+  if (r.state === 'duplicate') { sync.counts.duplicates++; return 'done'; }
+  if (r.state === 'done') { sync.counts.uploaded++; return 'done'; }
+  if (r.status === 403) { sync.paused = r.error; return 'retry'; }
+  if ([400, 404, 413, 415].includes(r.status)) { toast(`${name}: ${r.error}`, 'bad'); return 'skip'; }
+  // A file that cannot be decoded is skipped; a network problem is retried.
+  if (r.status || navigator.onLine === false || /network|internet/i.test(r.error || '')) return 'retry';
+  toast(`${name}: ${r.error}`, 'bad');
+  return 'skip';
 }
 
 export async function startSync(wid, project, dir, eventId) {
@@ -145,17 +139,16 @@ export function stopSync() {
 
 // One-time folder upload for browsers without folder access (Firefox, Safari): same duplicate checks.
 async function uploadFolderOnce(wid, files, eventId, onProgress) {
-  const { preparePhoto } = await import('../faces.js');
-  const prev = { ...sync, counts: sync.counts };
+  const prev = { wid: sync.wid, eventId: sync.eventId, running: sync.running };
   sync.wid = wid; sync.eventId = eventId || '';
   let done = 0;
   const release = holdUpdates();
   try {
-    for (const f of files) {
-      const r = await sendOne({ path: f.webkitRelativePath || f.name, handle: { getFile: async () => f } }, preparePhoto);
-      if (r === 'retry') await sendOne({ path: f.webkitRelativePath || f.name, handle: { getFile: async () => f } }, preparePhoto);
+    await Promise.all(files.map(async (f) => {
+      const item = { path: f.webkitRelativePath || f.name, handle: { getFile: async () => f } };
+      if ((await sendOne(item)) === 'retry') await sendOne(item);
       onProgress(++done, files.length);
-    }
+    }));
   } finally { release(); if (prev.running) Object.assign(sync, { wid: prev.wid, eventId: prev.eventId }); }
 }
 
