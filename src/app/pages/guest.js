@@ -3,6 +3,7 @@ import { api, esc, fmtRange, toast } from '../ui.js';
 import { gridHtml, lightbox, downloadAll } from '../gallery.js';
 import { wmFrom, wmTag, wmDownloads } from '../watermark.js';
 import { go } from '../main.js';
+import { preparePhoto } from '../faces.js';
 
 let stream = null, leaveSelfie = () => {};
 const stopCamera = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
@@ -25,8 +26,36 @@ export async function guestPage(app, code) {
 
   const intro = () => {
     cleanupGuestCamera();
+    // Event Cloud: guests can add their own photos to the shared gallery.
+    const share = w.guest_upload ? `<section class="g-card g-share">
+        <h2>Share your photos</h2>
+        <p class="muted">Add the photos you took. They join the event gallery, and everyone in them can find them with a selfie.</p>
+        <label class="btn ghost lg full" tabindex="0" role="button">Choose photos<input type="file" accept="image/*,.heic,.heif" multiple hidden data-share /></label>
+        <p class="tiny muted" data-share-msg role="status" aria-live="polite">Original photos are resized for the gallery. You can share up to 300 a day.</p>
+      </section>` : '';
+    const bindShare = () => app.querySelector('[data-share]')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files], msg = app.querySelector('[data-share-msg]'), label = e.target.closest('label');
+      if (!files.length) return;
+      label.classList.add('disabled'); e.target.disabled = true;
+      let done = 0, failed = 0, last = '';
+      for (const f of files) {
+        msg.textContent = `Uploading ${done + failed + 1} of ${files.length}…`;
+        try {
+          const p = await preparePhoto(f);
+          const form = new FormData();
+          form.append('full', p.full, 'full.jpg'); form.append('thumb', p.thumb, 'thumb.jpg');
+          form.append('faces', JSON.stringify(p.faces)); form.append('filename', f.name);
+          await api(`/g/${code}/upload`, { method: 'POST', form });
+          done++;
+        } catch (ex) { failed++; last = ex.message; if (ex.status === 403 || ex.status === 429) break; }
+      }
+      msg.textContent = done ? `${done} photo${done > 1 ? 's' : ''} shared. Thank you!${failed ? ` ${failed} could not be added: ${last}` : ''}` : `Could not add your photos: ${last}`;
+      if (done) toast(`${done} photo${done > 1 ? 's' : ''} added to the gallery`);
+      label.classList.remove('disabled'); e.target.disabled = false; e.target.value = '';
+    });
     if (!w.guest_search) {
-      app.innerHTML = `${header}<main class="guest"><section class="g-card"><h2>Photo search is paused</h2><p class="muted">The studio has turned off photo search for now. Please check back later.</p></section></main>`;
+      app.innerHTML = `${header}<main class="guest">${share || `<section class="g-card"><h2>Photo search is paused</h2><p class="muted">The studio has turned off photo search for now. Please check back later.</p></section>`}</main>`;
+      bindShare();
       return;
     }
     app.innerHTML = `${header}<main class="guest">
@@ -40,7 +69,8 @@ export async function guestPage(app, code) {
           <button class="btn dark lg full" type="submit">Take a selfie</button>
         </form>
         <p class="tiny muted">Your selfie stays on your phone. Only a face code is used to match photos, and only for this event. You can delete it any time.</p>
-      </section></main>`;
+      </section>${share}</main>`;
+    bindShare();
     app.querySelector('form').addEventListener('submit', (e) => {
       e.preventDefault();
       selfie(Object.fromEntries(new FormData(e.target)), 'me');

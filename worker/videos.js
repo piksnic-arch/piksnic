@@ -6,7 +6,7 @@ export const videoUnits = (bytes) => Math.max(1, Math.ceil(bytes / VIDEO_UNIT));
 export const videoTitle = (s) => String(s || '').trim().slice(0, 120);
 // Both photo and video reservations use the same byte pool and stored-item count.
 export const projectBytes = `(SELECT COALESCE(SUM(CASE WHEN p.full_bytes + p.thumb_bytes > 0 THEN p.full_bytes + p.thumb_bytes ELSE COALESCE((SELECT SUM(LENGTH(b.data)) FROM photo_blobs b WHERE b.photo_id = p.id),0) END),0) FROM photos p WHERE p.wedding_id = w.id AND p.blob_key NOT LIKE 'demo:%') + (SELECT COALESCE(SUM(bytes),0) FROM gallery_videos WHERE wedding_id = w.id)`;
-export const mediaBytes = `(SELECT COALESCE(SUM(${projectBytes}),0) FROM weddings w WHERE w.studio_id = studios.id)`;
+export const mediaBytes = `(SELECT COALESCE(SUM(${projectBytes}),0) FROM weddings w WHERE w.studio_id = studios.id AND w.cloud_pack = '')`;
 export const quotaBytes = (u) => Math.max(u.storage_gb, Math.ceil(u.stored / 500)) * 1024 ** 3;
 export const videosFor = async (env, wid) => (await env.DB.prepare('SELECT id, title, event_id, mime, bytes, folder_path, filename FROM gallery_videos WHERE wedding_id = ? ORDER BY id DESC').bind(wid).all()).results;
 const disposition = (title, mime, filename) => `attachment; filename="video.${mime === 'video/webm' ? 'webm' : mime === 'video/quicktime' ? 'mov' : 'mp4'}"; filename*=UTF-8''${encodeURIComponent((filename || title + '.' + (mime === 'video/webm' ? 'webm' : mime === 'video/quicktime' ? 'mov' : 'mp4')).toWellFormed()).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))}`;

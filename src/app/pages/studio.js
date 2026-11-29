@@ -3,6 +3,7 @@
 // Internally a project is still a "wedding" row and lives under /studio/weddings.
 import QRCode from 'qrcode';
 import { photographerPackage } from '../packages.js';
+import { cloudPanel, cloudRequests } from '../event-cloud-panel.js';
 import { videoTab } from '../videos.js';
 import { holdUpdates } from '../updates.js';
 
@@ -11,7 +12,7 @@ import {
   copyText, waLink, field, statusLabel, parseDate,
 } from '../ui.js';
 import { go, logout, session, loadSession } from '../main.js';
-import { gridHtml, lightbox } from '../gallery.js';
+import { gridHtml, lightbox, downloadAll } from '../gallery.js';
 import { layoutHtml, LAYOUTS } from '../layouts.js';
 import { wmFrom, wmTag, WM_POS, posXY, cleanLogo } from '../watermark.js';
 import { frameHtml, wireFrame, setActive } from '../frame.js';
@@ -174,8 +175,10 @@ async function todayView(view) {
   if (!o.weddings.length) {
     view.innerHTML = `<div class="pad empty-hero">
       <div class="btns"><button class="btn clear" data-upload>Upload photos</button></div>
+      <div data-ec-requests></div>
     </div>`;
     view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
+    cloudRequests(view.querySelector('[data-ec-requests]'));
     return;
   }
 
@@ -190,6 +193,7 @@ async function todayView(view) {
       <div><b>${o.tasks.filter((x) => x.status !== 'done').length}</b><span>Editing tasks open</span></div>
       <div><b>${guests}</b><span>Guests found their photos</span></div>
     </div>
+    <div data-ec-requests></div>
 
     <div class="cols">
       <section>
@@ -223,6 +227,7 @@ async function todayView(view) {
   </div>`;
 
   view.querySelector('[data-upload]').onclick = () => uploadPhotos(o.weddings);
+  cloudRequests(view.querySelector('[data-ec-requests]'));
   view.querySelectorAll('[data-cal]').forEach((a) => a.addEventListener('click', () => calJump(a.dataset.cal)));
   view.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', async () => {
     await api('/tasks/' + c.dataset.done, { method: 'PATCH', body: { status: 'done' } }); toast('Task done'); refresh();
@@ -768,7 +773,7 @@ async function overviewTab(el, d) {
     </section>
     <section class="card qr-card">
       <h3>Guest photo finder</h3>
-      <p class="muted">Print this QR code for the venue, or share the link. Guests open it, choose Guest and enter the guest key.</p>
+      <p class="muted">Print this QR code for the venue, or share the link. Guests open it, choose Guest and enter the guest key${w.cloud_pack && w.guest_uploads ? ', then find their photos with a selfie or add their own' : ''}.</p>
       <div class="qr-row"><img src="${qr}" alt="QR code for guests" width="150" height="150" />
         <div><p class="code">Guest key <b>${esc(fmtKey(w.guest_key))}</b></p>
           <div class="btns col"><button class="btn sm ghost" data-copy="${esc(guestMsg)}">Copy link + key</button>
@@ -778,7 +783,8 @@ async function overviewTab(el, d) {
   </div>
   <div data-event-package></div>
   <p class="small"><button class="link danger-link" data-del>Delete this project</button></p>`;
-  await photographerPackage(el.querySelector('[data-event-package]'), w.id);
+  if (w.cloud_pack) await cloudPanel(el.querySelector('[data-event-package]'), w.id);
+  else await photographerPackage(el.querySelector('[data-event-package]'), w.id);
   el.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
   el.querySelector('[data-reopen]')?.addEventListener('click', async () => { await api(`/weddings/${w.id}/reopen-picks`, { method: 'POST' }); toast('The client can change their favourites again'); refresh(); });
   el.querySelector('[data-del]').addEventListener('click', async () => {
@@ -807,7 +813,7 @@ async function photosTab(el, d) {
     <div class="chips"><button class="chip-btn on" data-f="all">All ${d.photos.length}</button>
       <button class="chip-btn" data-f="picked">Client's favourites ${d.photos.filter((p) => p.picked).length}</button>
       ${d.events.map((e) => `<button class="chip-btn" data-f="${e.id}">${esc(e.name)} ${d.photos.filter((p) => p.event_id === e.id).length}</button>`).join('')}</div>
-    <div class="row-btns">${d.photos.some((p) => p.picked) ? '<button class="btn sm ghost" data-picklist>Download picks list</button>' : ''}
+    <div class="row-btns">${d.photos.some((p) => p.picked) ? '<button class="btn sm dark" data-dlpicks>Download favourites</button><button class="btn sm ghost" data-picklist>Download picks list</button>' : ''}
     ${d.photos.length ? '<span class="small muted sel-tip">Drag across photos to select</span><button class="btn sm ghost" data-select>Select</button>' : ''}
     <button class="btn sm ghost" data-trash>Recently deleted</button></div>
   </div>
@@ -815,6 +821,7 @@ async function photosTab(el, d) {
     <b data-selcount>0 selected</b>
     <button class="btn sm ghost" data-selall>Select all</button>
     <button class="btn sm ghost" data-selnone>Clear</button>
+    <button class="btn sm ghost" data-seldl disabled>Download</button>
     <button class="btn sm danger" data-seldel disabled>Delete</button>
     <button class="btn sm ghost" data-seldone>Done</button>
   </div>
@@ -829,6 +836,7 @@ async function photosTab(el, d) {
     selbar.hidden = !selecting;
     el.querySelector('[data-selcount]').textContent = `${sel.size} selected`;
     el.querySelector('[data-seldel]').disabled = !sel.size;
+    const dlb = el.querySelector('[data-seldl]'); if (!dlb.dataset.busy) { dlb.disabled = !sel.size; dlb.textContent = sel.size ? `Download ${sel.size}` : 'Download'; }
     el.querySelector('[data-seldel]').textContent = sel.size ? `Delete ${sel.size}` : 'Delete';
     const sb = el.querySelector('[data-select]'); if (sb) sb.hidden = selecting;
   };
@@ -948,6 +956,25 @@ async function photosTab(el, d) {
       onOpen: (dlg) => dlg.querySelector('[data-trash-all]')?.addEventListener('change', (e) => dlg.querySelectorAll('.trash-list input').forEach((c) => { c.checked = e.target.checked; })),
     });
   });
+  // Original files, named as uploaded, in ZIPs of up to 50 photos (keeps each ZIP under 2 GB and browser memory in check).
+  const downloadPhotos = async (ps, label, b) => {
+    if (!ps.length || b.dataset.busy) return;
+    const per = 50, parts = Math.ceil(ps.length / per), idle = b.textContent;
+    const base = `${(w.couple || 'project').replace(/\W+/g, '-').replace(/^-|-$/g, '') || 'project'}-${label}`;
+    b.dataset.busy = '1'; b.disabled = true;
+    try {
+      for (let k = 0; k < parts; k++) {
+        const chunk = ps.slice(k * per, (k + 1) * per), before = k * per;
+        await downloadAll(chunk.map((p) => `/api/photos/${p.id}/full?download=1`),
+          (n) => { b.textContent = `Downloading ${before + n}/${ps.length}`; },
+          parts > 1 ? `${base}-part-${k + 1}-of-${parts}` : base, null, chunk.map((p) => p.filename));
+      }
+      toast(`${ps.length} photo${ps.length === 1 ? '' : 's'} downloaded${parts > 1 ? ` in ${parts} ZIP files` : ''}`);
+    } catch (ex) { toast(ex.message, 'bad'); }
+    finally { delete b.dataset.busy; b.textContent = idle; syncSel(); b.disabled = b.dataset.seldl !== undefined ? !sel.size : false; }
+  };
+  el.querySelector('[data-dlpicks]')?.addEventListener('click', (e) => downloadPhotos(d.photos.filter((p) => p.picked), 'favourites', e.currentTarget));
+  el.querySelector('[data-seldl]').addEventListener('click', (e) => downloadPhotos(d.photos.filter((p) => sel.has(p.id)), 'selected', e.currentTarget));
   el.querySelector('[data-picklist]')?.addEventListener('click', () => {
     const rows = [['photo_id', 'file_name', 'function'], ...d.photos.filter((p) => p.picked).map((p) => [p.id, p.filename, evName[p.event_id] || ''])];
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');

@@ -52,10 +52,19 @@ export function lightbox(photos, start, src, actions = () => '', wm = null) {
 // Downloads several photos as one .zip file (browsers and phones block many separate downloads).
 // One photo is downloaded directly. Photos are stored as-is (JPEGs do not compress further).
 // With a watermark (wm), every photo is saved with the studio's logo drawn in.
-export async function downloadAll(urls, onProgress, name = 'photos', wm = null) {
+// names (optional): a file name per photo, e.g. the original camera file names (duplicates get " (2)").
+export async function downloadAll(urls, onProgress, name = 'photos', wm = null, names = null) {
   const releaseUpdate = holdUpdates();
   try {
   if (!urls.length) throw new Error('There are no photos to download.');
+  const fileName = uniqueNames(urls.length, names, name);
+  if (urls.length === 1 && names) {
+    const r = await fetch(urls[0], { credentials: 'same-origin' });
+    if (!r.ok) throw new Error('The photo could not be downloaded. Please try again.');
+    saveBlob(await r.blob(), fileName[0]);
+    onProgress?.(1, 1);
+    return;
+  }
   if (urls.length === 1 && wm) { saveBlob(await wmBlob(urls[0], wm), `${name}.jpg`); onProgress?.(1, 1); return; }
   if (urls.length === 1) {
     const r = await fetch(urls[0], { credentials: 'same-origin' });
@@ -70,10 +79,10 @@ export async function downloadAll(urls, onProgress, name = 'photos', wm = null) 
   const worker = async () => {
     while (queue.length) {
       const [u, i] = queue.shift();
-      if (wm) { files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, await wmBytes(u, wm)]; } else {
+      if (wm) { files[i] = [fileName[i], await wmBytes(u, wm)]; } else {
         const r = await fetch(u, { credentials: 'same-origin' });
         if (!r.ok) throw new Error(`Photo ${i + 1} could not be downloaded. No ZIP was saved. Please try again.`);
-        files[i] = [`${name}-${String(i + 1).padStart(4, '0')}.jpg`, new Uint8Array(await r.arrayBuffer())];
+        files[i] = [fileName[i], new Uint8Array(await r.arrayBuffer())];
       }
       onProgress?.(++done, urls.length);
     }
@@ -88,6 +97,16 @@ export async function downloadAll(urls, onProgress, name = 'photos', wm = null) 
 
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = (d) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+
+function uniqueNames(n, names, base) {
+  const seen = new Map();
+  return Array.from({ length: n }, (_, i) => {
+    let f = names?.[i] ? String(names[i]).replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() : '';
+    if (!f) f = `${base}-${String(i + 1).padStart(4, '0')}.jpg`;
+    const key = f.toLowerCase(), c = (seen.get(key) || 0) + 1; seen.set(key, c);
+    return c === 1 ? f : f.replace(/(\.[^.]*)?$/, (ext) => ` (${c})${ext}`);
+  });
+}
 
 // Minimal zip writer (no compression).
 function zipStore(files) {

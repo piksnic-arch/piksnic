@@ -1590,3 +1590,28 @@ body.glass .dash-main.enter>.pad,body.glass .couple>.pad{animation:cardin var(--
 @keyframes pop-fade{from{opacity:0;backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0)}}
 @media (max-width:640px){:root dialog.modal{border-radius:18px}:root dialog.modal header{padding:20px 20px 2px}:root dialog.modal .modal-body{padding:12px 20px 2px}:root dialog.modal footer{padding:12px 20px 20px}}
 @media (prefers-reduced-motion:reduce){:root dialog.modal[open],:root dialog.modal[open]::backdrop,:root dialog.modal.closing,:root dialog.modal.closing::backdrop{animation:none}}
+
+/* Event Cloud: panel on an event's Overview, reservations on the Dashboard, guest uploads */
+.ecp{display:flex;flex-direction:column;gap:18px}
+.ecp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.ecp-eyebrow{font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;opacity:.6;margin:0 0 8px}
+.ecp-head h3{margin:0}
+.ecp-badge{font:500 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;padding:7px 11px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.ecp-badge.on{color:#7fd6a4}.ecp-badge.warn{color:#f0c36a}.ecp-badge.off{color:#e58b8b}
+.ecp-bar{height:6px;border-radius:99px;background:color-mix(in srgb,currentColor 12%,transparent);overflow:hidden}
+.ecp-bar i{display:block;height:100%;border-radius:inherit;background:currentColor;transition:width .6s ease}
+.ecp-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.ecp-stats b{display:block;font-size:20px;font-weight:600;letter-spacing:-.01em}
+.ecp-stats span{font-size:13px;opacity:.65}
+.ecp-toggle{display:flex;gap:12px;align-items:flex-start;padding:14px 0;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);cursor:pointer}
+.ecp-toggle input{margin-top:3px;width:18px;height:18px;accent-color:#7fd6a4;flex:none}
+.ecp-toggle small{display:block;opacity:.65;font-size:13px;margin-top:3px;line-height:1.45}
+.ecp-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.ecp-foot p{margin:0;font-size:13px;max-width:440px}
+.ecr{margin:8px 0 28px}
+.ecr-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.ecr-row{flex-wrap:wrap;gap:10px}
+.ecr-row .btns{display:flex;gap:10px;align-items:center}
+.g-share{margin-top:14px}
+.g-share label.disabled{opacity:.5;pointer-events:none}
+@media (max-width:640px){.ecp-stats{grid-template-columns:1fr 1fr}.ecp-stats div:last-child{grid-column:1/-1}.ecp-foot .btns{width:100%}.ecp-foot .btn{flex:1}}

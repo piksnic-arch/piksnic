@@ -138,7 +138,7 @@ function reserve(packId, user) {
       <label class="field"><span>Anything we should know?</span><textarea name="message" rows="2" maxlength="2000"></textarea></label>`,
     onSubmit: async (d) => {
       const r = await api('/event-cloud/reserve', { method: 'POST', body: d });
-      toast(`Reserved: ${inr(r.photos)} photos. We\u2019ll be in touch with payment details.`);
+      toast(`Reserved: ${inr(r.photos)} photos. We\u2019ll email payment details; your event appears in your dashboard once paid.`);
     },
   });
 }

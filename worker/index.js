@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { detectMedia, rawPhoto, unsupportedMedia } from '../src/app/import-types.js';
 import { fetchImportSource } from './imports.js';
 import { packageInfo, packageRoute } from './packages.js';
-import { eventCloudRoute } from './event-cloud.js';
+import { eventCloudRoute, cloudReminders } from './event-cloud.js';
 import { liveRoute, liveLog } from './live.js';
 import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
 import { clientIp, rateLimit, clearLimit, mailOn, sendEmail, emailLayout, siteOrigin, trashPhotos, trashProject, restorePhotos, listTrash, maintenance, backupStatus } from './launch.js';
@@ -270,7 +270,7 @@ function entitlement(s) {
   return { plan: s.plan, billing: b, stored: lim.stored, uploads: lim.uploads, uploadsUsed: s.period_uploads, lifetime: false, status: s.plan_status, period_end: s.period_end };
 }
 // Each photo occupies one stored slot, each video one per 2 MB (videoUnits); sample photos don't count.
-const STORED_SQL = "(SELECT COALESCE(SUM((SELECT COUNT(*) FROM photos p WHERE p.wedding_id = x.id AND p.blob_key NOT LIKE 'demo:%') + (SELECT COALESCE(SUM(MAX(1, (v.bytes + 2097151) / 2097152)),0) FROM gallery_videos v WHERE v.wedding_id = x.id)),0) FROM weddings x WHERE x.studio_id = ?)";
+const STORED_SQL = "(SELECT COALESCE(SUM((SELECT COUNT(*) FROM photos p WHERE p.wedding_id = x.id AND p.blob_key NOT LIKE 'demo:%') + (SELECT COALESCE(SUM(MAX(1, (v.bytes + 2097151) / 2097152)),0) FROM gallery_videos v WHERE v.wedding_id = x.id)),0) FROM weddings x WHERE x.studio_id = ? AND x.cloud_pack = '')";
 const uploadsOf = async (env, studioId) => {
   const s = await env.DB.prepare(`SELECT s.*, ${STORED_SQL} AS stored_now FROM studios s WHERE s.id = ?`).bind(studioId, studioId).first();
   const e = entitlement(s);
@@ -1557,7 +1557,7 @@ async function uploadPhoto(req, env, user, wid, original = false, live = null) {
     }
     form.set('_import_path', path);
   }
-  const hold = await reserveMedia(env, w.studio_id, fullBuf.byteLength + thumbBuf.byteLength);
+  const hold = w.cloud_pack ? await cloudHold(env, w.studio_id) : await reserveMedia(env, w.studio_id, fullBuf.byteLength + thumbBuf.byteLength);
   let saved = false;
   try {
     const result = await savePhoto(env, w, wid, form, fullBuf, thumbBuf, hold.slot, hold.stored);
@@ -1598,9 +1598,15 @@ async function reserveMedia(env, studioId, bytes, units = 1) {
   }
   return { slot, studioId, lifetime: u.lifetime, stored: u.stored };
 }
+// Event Cloud events have their own photo allowance (checked in savePhoto), not the studio plan's.
+async function cloudHold(env, studioId) {
+  const slot = randomHex(16);
+  await env.DB.prepare('INSERT INTO upload_slots (token, studio_id, expires_at, bytes, units) VALUES (?, ?, ?, 0, 0)').bind(slot, studioId, Date.now() + 600_000).run();
+  return { slot, studioId, cloud: true, stored: Number.MAX_SAFE_INTEGER };
+}
 async function releaseMedia(env, hold, saved) {
   await env.DB.batch([
-    ...(!saved ? [env.DB.prepare(`UPDATE studios SET uploads_used = MAX(0, uploads_used - 1), period_uploads = MAX(0, period_uploads - ${hold.lifetime ? 0 : 1}) WHERE id = ?`).bind(hold.studioId)] : []),
+    ...(!saved && !hold.cloud ? [env.DB.prepare(`UPDATE studios SET uploads_used = MAX(0, uploads_used - 1), period_uploads = MAX(0, period_uploads - ${hold.lifetime ? 0 : 1}) WHERE id = ?`).bind(hold.studioId)] : []),
     env.DB.prepare('DELETE FROM upload_slots WHERE token = ? OR expires_at <= ?').bind(hold.slot, Date.now()),
   ]);
 }
@@ -1917,7 +1923,7 @@ async function reopenPicks(env, user, wid) {
 // ---------- guests ----------
 async function weddingByCode(env, code) {
   const w = await env.DB.prepare(
-    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, s.watermark_v, w.wm_on, w.wm_size, w.wm_pos, w.wm_opacity, w.wm_x, w.wm_y, w.wm_color, w.wm_invert, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
+    `SELECT w.id, w.studio_id, w.gallery_on, w.gallery_download, w.couple, w.city, w.venue, w.start_date, w.end_date, w.cover_photo_id, s.name AS studio, s.phone AS studio_phone, s.guest_search, s.guest_download, s.watermark_v, w.wm_on, w.wm_size, w.wm_pos, w.wm_opacity, w.wm_x, w.wm_y, w.wm_color, w.wm_invert, w.guest_uploads, w.cloud_pack, CASE WHEN w.gallery_on = 1 THEN w.gallery_token ELSE '' END AS gallery_link,
       (SELECT COUNT(*) FROM photos p WHERE p.wedding_id = w.id) AS photo_count
      FROM weddings w JOIN studios s ON s.id = w.studio_id WHERE w.guest_code = ?`
   ).bind(String(code).toUpperCase()).first();
@@ -1934,9 +1940,39 @@ async function guestAccess(env, user, code) {
 }
 async function guestInfo(env, user, code) {
   const { w, a } = await guestAccess(env, user, code);
-  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, gallery_on: _g, gallery_download: _d, watermark_v: _v, wm_on: _o, wm_size: _z, wm_pos: _p, wm_opacity: _y, wm_x: _x, wm_y: _yy, wm_color: _c, wm_invert: _n, ...pub } = w;
+  const { id: _i, studio_id: _s, cover_photo_id, gallery_link, guest_uploads: _gu, cloud_pack: _cp, gallery_on: _g, gallery_download: _d, watermark_v: _v, wm_on: _o, wm_size: _z, wm_pos: _p, wm_opacity: _y, wm_x: _x, wm_y: _yy, wm_color: _c, wm_invert: _n, ...pub } = w;
   return json({ ...pub, ...wmInfo(w), has_cover: !!cover_photo_id || w.photo_count > 0, guest_search: !!(w.guest_search && a.search), guest_download: !!(w.guest_download && a.download),
+    guest_upload: !!(w.guest_uploads && w.cloud_pack && !a.packageBlocked && !a.owner),
     gallery_link: a.view && w.gallery_on ? gallery_link : '' });
+}
+// Event Cloud: guests add their own photos (in a "Guest photos" section, face-indexed in their browser).
+async function guestUpload(req, env, user, code) {
+  const { w, a } = await guestAccess(env, user, code);
+  need(w.cloud_pack && w.guest_uploads, 403, 'Guest uploads are turned off for this event.');
+  need(!a.packageBlocked, 403, 'This event has ended.');
+  await rateLimit(env, `guest-upload:${w.id}:${user.id}`, 300, 86400, HttpError, 'You have shared a lot of photos today. Please try again tomorrow.');
+  need(Number(req.headers.get('content-length') || 0) <= MAX_FULL_BYTES + 450_000, 413, 'This photo is too large.');
+  let src;
+  try { src = await req.formData(); } catch { throw new HttpError(400, 'Please upload a photo using the upload form.'); }
+  const full = src.get('full'), thumb = src.get('thumb');
+  need(full && thumb && typeof full.arrayBuffer === 'function' && typeof thumb.arrayBuffer === 'function', 400, 'Missing photo');
+  need(full.size <= MAX_FULL_BYTES && thumb.size <= 400_000, 413, 'This photo is too large.');
+  const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
+  const dims = jpegDimensions(fullBuf); jpegDimensions(thumbBuf);
+  let ev = await env.DB.prepare("SELECT id FROM events WHERE wedding_id = ? AND name = 'Guest photos'").bind(w.id).first();
+  if (!ev) ev = await env.DB.prepare("INSERT INTO events (wedding_id, name) VALUES (?, 'Guest photos') RETURNING id").bind(w.id).first();
+  const form = new FormData();
+  form.set('faces', String(src.get('faces') || '[]')); form.set('filename', str(src.get('filename'), 255));
+  form.set('width', String(dims.width)); form.set('height', String(dims.height)); form.set('event_id', String(ev.id));
+  const hold = await cloudHold(env, w.studio_id);
+  let saved = false;
+  try {
+    const res = await savePhoto(env, w, w.id, form, fullBuf, thumbBuf, hold.slot, hold.stored);
+    saved = true;
+    const out = await res.clone().json();
+    await env.DB.prepare('UPDATE photos SET uploader_user_id = ?, uploader_name = ? WHERE id = ?').bind(user.id, str(user.name, 80), out.id).run();
+    return res;
+  } finally { await releaseMedia(env, hold, saved); }
 }
 async function guestCover(env, user, code) {
   const { w, a } = await guestAccess(env, user, code);
@@ -2086,7 +2122,7 @@ async function api(req, env, url, ctx) {
   if (p === '/signup' && m === 'POST') return signup(req, env);
   if (p === '/sales' && m === 'POST') { const b = await body(req); need(str(b.name) && str(b.contact), 400, 'Please add your name and email or phone.');
     await env.DB.prepare('INSERT INTO sales_requests (name, contact, company, message) VALUES (?, ?, ?, ?)').bind(str(b.name, 80), str(b.contact, 120), str(b.company, 120), str(b.message, 2000)).run(); return json({ ok: true }); }
-  const eventCloud = await eventCloudRoute(req, env, user, p, { need, json, body, rateLimit, clientIp, HttpError });
+  const eventCloud = await eventCloudRoute(req, env, user, p, { need, json, body, rateLimit, clientIp, HttpError, mailOn, sendEmail, emailLayout, siteOrigin, ownWedding, ensureLinks, randomCode, randomHex });
   if (eventCloud) return eventCloud;
   if (p === '/login' && m === 'POST') return login(req, env);
   if (p === '/logout' && m === 'POST') return logout(req, env);
@@ -2198,6 +2234,7 @@ async function api(req, env, url, ctx) {
     if (sub === '/search' && m === 'POST') return guestSearch(req, env, viewer, code);
     if (sub === '/me' && m === 'GET') return guestMe(env, viewer, code);
     if (sub === '/me' && m === 'DELETE') return guestForget(env, viewer, code);
+    if (sub === '/upload' && m === 'POST') return guestUpload(req, env, viewer, code);
     if (sub === '/downloaded' && m === 'POST') return guestDownloaded(req, env, viewer, code);
   }
   return fail(404, 'Not found');
@@ -2218,6 +2255,7 @@ export default {
         }
         ctx?.waitUntil(sweepPhotos(env).catch((e) => console.error('photo sweep', e)));
         ctx?.waitUntil(maintenance(env, { s3, s3On, s3Delete }).catch((e) => console.error('maintenance', e)));
+        ctx?.waitUntil(cloudReminders(env, { mailOn, sendEmail, emailLayout }).catch((e) => console.error('event cloud reminders', e)));
         response = await api(req, env, url, ctx);
       } catch (e) {
         if (e instanceof HttpError) response = fail(e.status, e.message);
