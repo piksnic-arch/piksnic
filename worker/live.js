@@ -76,6 +76,8 @@ async function sectionOk(env, wid, eventId) {
 export async function liveRoute(req, env, user, p, h) {
   const m = req.method;
   let r;
+  // Public: whether direct camera upload (the FTP relay) is switched on, for the /live-upload page.
+  if (p === '/live/config' && m === 'GET') return h.json({ ready: liveConfig(env).ready });
 
   // ----- camera relay (no cookies, HTTP Basic with the camera login) -----
   if (p.startsWith('/live/relay/')) {

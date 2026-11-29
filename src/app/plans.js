@@ -19,7 +19,7 @@ export const PAID = [
     id: 'pro', name: 'Pro', desc: 'For growing photographers', cta: 'Get Pro', popular: true,
     monthly: { price: 799, stored: 30000, uploads: 60000 }, yearly: { price: 4699, stored: 50000, uploads: 100000 },
     features: [
-      ['Everything in Starter'], ['<a href="/live-upload" data-link>Live Camera Upload</a>: camera FTP/FTPS and folder sync'], ['Client favourites and selections dashboard'], ['Custom branding and watermarks'],
+      ['Everything in Starter'], ['<a href="/live-upload" data-link>Live Camera Upload</a>: photos sync from your camera while you shoot'], ['Client favourites and selections dashboard'], ['Custom branding and watermarks'],
       ['Custom gallery themes'], ['Photographer calendar and bookings'], ['Client management'], ['Gallery download controls'],
     ],
   },

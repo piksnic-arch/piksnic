@@ -164,25 +164,25 @@ export async function liveTab(el, d) {
   el.innerHTML = `
   <div class="live-lock" hidden></div>
   <div class="stats live-stats"></div>
-  <div class="cards2 live-cards">
-    <section class="card live-ftp">
+  <div class="${data.config.ready ? 'cards2 ' : ''}live-cards">
+    <section class="card live-folder">
+      <h3>Live camera sync</h3>
+      <p class="muted">Shoot tethered (camera connected to your laptop by cable or the camera maker’s Wi-Fi app) or copy cards into a folder. piksnic uploads each new photo from that folder within seconds: sharp 4K copies first, originals after, faces found in the background. Keep this browser open while you shoot.</p>
+      <div class="live-sync"></div>
+    </section>
+    <section class="card live-ftp" ${data.config.ready ? '' : 'hidden'}>
       <h3>Camera to cloud <span class="badge">FTP · FTPS</span></h3>
       <p class="muted">The camera sends every photo as you shoot, over the venue Wi-Fi or your phone’s hotspot. No laptop needed. Make one login per camera.</p>
       <div class="live-server"></div>
       <div class="live-sources"></div>
       <button class="btn dark sm" data-add-source>Add camera login</button>
     </section>
-    <section class="card live-folder">
-      <h3>Desktop folder sync</h3>
-      <p class="muted">For cameras without FTP: shoot tethered or copy cards into a folder on your computer. piksnic uploads each new photo from that folder automatically while this browser stays open.</p>
-      <div class="live-sync"></div>
-    </section>
   </div>
   <section class="card">
     <div class="live-head"><h3>Live feed</h3><span class="small muted live-faces"></span></div>
     <div class="live-feed"></div>
   </section>
-  <section class="card live-guide">
+  <section class="card live-guide" ${data.config.ready ? '' : 'hidden'}>
     <div class="live-head"><h3>Camera setup</h3><a class="link small" href="/live-upload" target="_blank" rel="noopener">Full guide and compatible cameras</a></div>
     <nav class="seg live-brands" role="tablist">${SETUP.map((s) => `<button role="tab" data-brand="${s.brand}">${s.brand}</button>`).join('')}</nav>
     <ol class="live-steps"></ol>
