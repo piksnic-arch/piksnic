@@ -7,9 +7,10 @@ import { EVENT_CLOUD, ecMonths, ecPack } from '../event-cloud.js';
 const inr = (n) => n.toLocaleString('en-IN');
 const tick = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 // Who took each photo in the collage: the story is "professional + guest photos in one gallery".
+// Our own wedding photos (public/demo, also used by the quotation templates and the demo gallery).
 const SHOTS = [
-  ['pheras.jpg', 'Photographer'], ['haldi-joy.jpg', 'Guest'], ['couple.jpg', 'Photographer'],
-  ['haldi-dance.jpg', 'Guest'], ['bride-flowers.jpg', 'Photographer'], ['mehndi-pair.jpg', 'Guest'],
+  ['wedding-bride-forest.jpg', 'Photographer'], ['wedding-guests.jpg', 'Guest'], ['wedding-kiss.jpg', 'Photographer'],
+  ['wedding-joke.jpg', 'Guest'], ['wedding-walk.jpg', 'Photographer'], ['wedding-henna.jpg', 'Guest'],
 ];
 
 export function eventCloudPage(app, session) {
@@ -32,7 +33,7 @@ export function eventCloudPage(app, session) {
     </header>
 
     <section class="ec-story">
-      <div class="ec-collage ec-in" aria-hidden="true">${SHOTS.map(([f, who], i) => `<figure class="s${i}"><img src="/photos/${f}" alt="" loading="lazy" decoding="async"><figcaption>${who}</figcaption></figure>`).join('')}</div>
+      <div class="ec-collage ec-in" aria-hidden="true">${SHOTS.map(([f, who], i) => `<figure class="s${i}"><img src="/demo/${f}" alt="" loading="lazy" decoding="async"><figcaption>${who}</figcaption></figure>`).join('')}</div>
       <div class="ec-text">
         <p class="ec-label ec-in">The whole story</p>
         <h2 class="ec-in">Every guest is a storyteller.</h2>
