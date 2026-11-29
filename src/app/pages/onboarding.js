@@ -84,6 +84,7 @@ function roleForm(app, role) {
       <input type="hidden" name="role" value="${role}" />
       <p class="form-error" role="alert"></p>
       <button class="btn dark lg full" type="submit">Continue</button>
+      <p class="ob-legal">By creating an account you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
     </form>`);
   const f = app.querySelector('form'), err = f.querySelector('.form-error'), btn = f.querySelector('[type=submit]');
   const steps = [...f.querySelectorAll('.ob-step')];

@@ -5,7 +5,7 @@ const base = process.env.TEST_BASE;
 assert(base && process.env.CAMERA_FIXTURE, 'Set local TEST_BASE and CAMERA_FIXTURE (Y4M face video).');
 const root = new URL('../', import.meta.url);
 const face = await readFile(new URL('public/demo/wedding-joke.jpg', root));
-const browser = await chromium.launch({ headless: true, args: ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + process.env.CAMERA_FIXTURE] });
+const browser = await chromium.launch({ headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + process.env.CAMERA_FIXTURE] });
 const api = async (context, path, data, method = data ? 'POST' : 'GET') => {
   const r = await context.request.fetch(base + '/api' + path, { method, data, headers: { Origin: base } });
   assert(r.ok(), `${path}: ${r.status()} ${await r.text()}`); return r.json();
@@ -78,7 +78,7 @@ try {
   await g.locator('[data-back]').click(); assert(await g.evaluate(() => window.__tracks.every(t => t.readyState === 'ended')));
   await g.setViewportSize({ width: 1280, height: 850 }); await start(g); await g.locator('[data-snap]:enabled').waitFor();
   await g.evaluate(() => { window.__tracks = document.querySelector('video').srcObject.getTracks(); history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); });
-  await g.getByRole('link', { name: 'START FOR FREE', exact: true }).waitFor(); assert(await g.evaluate(() => window.__tracks.every(t => t.readyState === 'ended')));
+  await g.locator('.lx-foot').waitFor(); assert(await g.evaluate(() => window.__tracks.every(t => t.readyState === 'ended')));
   console.log('PASS camera permission error, retry, disabled capture before readiness, back and route navigation stop tracks; desktop (1280px).');
   // Ensure the new indexing endpoint cannot be used by guests.
   const denied = await guest.request.post(base + `/api/photos/${photo.id}/faces`, { headers: { Origin: base }, data: { faces: [] } }); assert.equal(denied.status(), 403);

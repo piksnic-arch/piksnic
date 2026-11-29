@@ -2,7 +2,7 @@
 import { api, toast } from './ui.js';
 import { startUpdates, checkForUpdate } from './updates.js';
 import { landing } from './pages/landing.js';
-import { loginPage, invitePage } from './pages/auth.js';
+import { loginPage, invitePage, forgotPage, resetPage } from './pages/auth.js';
 import { signupFlow } from './pages/onboarding.js';
 // Load private workspaces and galleries only when their routes are opened.
 let cleanupGuestCamera = () => {}; 
@@ -86,6 +86,7 @@ export async function render() {
     return module[name](app, ...args);
   };
   document.title = 'piksnic · Photo galleries, picks and guest selfie search';
+  document.querySelector('link[rel=canonical]')?.setAttribute('href', 'https://www.piksnic.com/');
   document.querySelector('dialog[data-login]')?.remove();
   window.scrollTo(0, 0);
   const lazy = ['g', 'p', 'q', 'studio', 'couple'].includes(parts[0]) && parts.length > (parts[0] === 'studio' || parts[0] === 'couple' ? 0 : 1);
@@ -108,6 +109,9 @@ export async function render() {
   }
   if (path === '/find') return go('/signup?as=guest&gallery=1', { replace: true });
   if (path === '/login') return user ? go(homeFor(user), { replace: true }) : loginPage(app);
+  if (path === '/forgot-password') return forgotPage(app);
+  if (path === '/reset-password') return resetPage(app);
+  if (path === '/privacy' || path === '/terms') { const { legalPage } = await import('./pages/legal.js'); if (id !== renderId) return; return legalPage(app, path.slice(1)); }
   if (path === '/signup') {
     const params = new URLSearchParams(location.search);
     const galleryEntry = params.has('gallery') || ['client', 'guest'].includes(params.get('as'));

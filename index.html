@@ -9,6 +9,10 @@
 <meta property="og:title" content="piksnic · Photo galleries, picks and guest selfie search" />
 <meta property="og:description" content="Private galleries, client selections and guest selfie search. Made for photographers and every shoot." />
 <meta property="og:url" content="https://www.piksnic.com/" />
+<meta property="og:image" content="https://www.piksnic.com/photos/bride-portrait.jpg" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="canonical" href="https://www.piksnic.com/" />
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"piksnic","url":"https://www.piksnic.com/","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Private client galleries, photo selections and guest selfie search for photographers.","offers":{"@type":"Offer","price":"0","priceCurrency":"INR"}}</script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <meta name="theme-color" content="#0d1f38" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -23,7 +27,7 @@
 (function () { try {
   var p = location.pathname, dusk = localStorage.getItem('theme') === 'dusk' ? ' dusk' : '';
   document.body.className = p === '/' ? 'lx-body' : /^\/(studio|couple|quotation-preview)(\/|$)/.test(p) ? 'glass' + dusk
-    : /^\/(login|signup)(\/|$)/.test(p) ? 'glass ob-page' + dusk : /^\/g\//.test(p) ? 'gal gal-ivory guest-gal' : /^\/p\//.test(p) ? 'gal gal-ivory' : '';
+    : /^\/(login|signup|forgot-password|reset-password|privacy|terms)(\/|$)/.test(p) ? 'glass ob-page' + dusk : /^\/g\//.test(p) ? 'gal gal-ivory guest-gal' : /^\/p\//.test(p) ? 'gal gal-ivory' : '';
 } catch (e) {} })();
 </script>
 <div id="app"></div>

@@ -259,26 +259,29 @@ test('control: SQL-like input stays data and other-tenant access keys stay priva
   denied(await req('/access-grants/1', { token: 'owner-b', method: 'PATCH', data: { revoked: true } }), 'other tenant grant');
 });
 
-test('S3 per-object delete errors preserve photo rows and permit a safe retry', async (t) => {
+test('deleted photos keep their files for 30 days, restore only for the owner, then purge', async (t) => {
   const { req, db, env } = fixture(t);
   Object.assign(env, { S3_ENDPOINT: 'https://storage.example.test', S3_BUCKET: 'audit', S3_ACCESS_KEY_ID: 'synthetic-audit-id', S3_SECRET_ACCESS_KEY: 'synthetic-audit-secret' });
-  db.exec("UPDATE photos SET blob_key = 'photos/audit/1' WHERE id = 1");
+  db.exec("UPDATE photos SET blob_key = 'photos/audit/1', full_bytes = 10, thumb_bytes = 5 WHERE id = 1");
+  db.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (1, 1, ?)').run(descriptor);
+  db.exec('INSERT INTO picks (wedding_id, photo_id) VALUES (1, 1)');
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
-  let fail = true, requests = 0;
-  globalThis.fetch = async (url, options) => {
-    requests++;
-    assert.equal(new URL(url).origin, 'https://storage.example.test');
-    assert.equal(options.method, 'POST');
-    assert.match(options.headers.authorization, /^AWS4-HMAC-SHA256 /);
-    return new Response(fail ? '<DeleteResult><Error><Key>photos/audit/1-full.jpg</Key><Code>AccessDenied</Code></Error></DeleteResult>' : '<DeleteResult/>', { status: 200 });
-  };
-  assert.equal((await req('/photos/1', { token: 'owner-a', method: 'DELETE' })).status, 502);
-  assert.ok(db.prepare('SELECT id FROM photos WHERE id = 1').get());
-  fail = false;
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return new Response('<DeleteResult/>', { status: 200 }); };
   assert.equal((await req('/photos/1', { token: 'owner-a', method: 'DELETE' })).status, 200);
   assert.equal(db.prepare('SELECT id FROM photos WHERE id = 1').get(), undefined);
-  assert.equal(requests, 2);
+  assert.equal(requests, 0, 'files stay in the bucket while the photo is in Recently deleted');
+  const trash = await (await req('/weddings/1/trash', { token: 'owner-a' })).json();
+  assert.equal(trash.length, 1); assert.equal(trash[0].filename, 'allowed.jpg');
+  denied(await req('/weddings/1/trash', { token: 'owner-b' }), 'other tenant trash');
+  denied(await req('/weddings/1/trash/restore', { token: 'owner-b', method: 'POST', data: { ids: [trash[0].id] } }), 'other tenant restore');
+  assert.equal((await (await req('/weddings/1/trash/restore', { token: 'owner-a', method: 'POST', data: { ids: [trash[0].id] } })).json()).restored, 1);
+  const back = db.prepare('SELECT blob_key, full_bytes, event_id FROM photos WHERE id = 1').get();
+  assert.deepEqual({ ...back }, { blob_key: 'photos/audit/1', full_bytes: 10, event_id: 1 });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM faces WHERE photo_id = 1').get().n, 1, 'face codes restored for selfie search');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM picks WHERE photo_id = 1').get().n, 1, 'client pick restored');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM trash').get().n, 0);
 });
 
 test('control: legacy visitor cookie cannot authorize or lend another account a grant', async (t) => {

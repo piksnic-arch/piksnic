@@ -44,6 +44,7 @@ export function loginPage(app, { galleryRole = '', create = false } = {}) {
       ${create ? field('Your name', 'name', { required: true, attrs: 'autocomplete="name"' }) : ''}
       ${field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' })}
       ${field(create ? 'Password (8+ characters)' : 'Password', 'password', { type: 'password', required: true, attrs: create ? 'autocomplete="new-password" minlength="8"' : 'autocomplete="current-password"' })}
+      ${create ? '' : '<p class="ob-forgot"><a href="/forgot-password" data-link>Forgot password?</a></p>'}
       <p class="form-error" role="alert"></p>
       <button class="btn dark lg full" type="submit">${create ? 'Create account & continue' : 'Log in'}</button>
     </form>
@@ -79,6 +80,67 @@ export function loginPage(app, { galleryRole = '', create = false } = {}) {
     err.textContent = 'Setting up your login…';
     onNew(identity).catch((ex) => { err.textContent = ex.message; });
   } else mountGoogle(app, { onLogin: finish, onNew });
+}
+
+// Forgot password: asks for the email and always answers the same way (accounts cannot be discovered).
+export function forgotPage(app) {
+  frame(app, `
+    <p class="ob-eye">Account help</p>
+    <h1 class="ob-h">Forgot your password?</h1>
+    <p class="ob-sub">Enter the email you log in with. We'll send you a link to choose a new password.</p>
+    <form novalidate>
+      ${field('Email', 'email', { type: 'email', required: true, attrs: 'autocomplete="email"' })}
+      <p class="form-error" role="alert"></p>
+      <button class="btn dark lg full" type="submit">Send reset link</button>
+    </form>
+    <p class="ob-alt">Remembered it? <a href="/login" data-link>Log in</a></p>`);
+  const f = app.querySelector('form'), err = f.querySelector('.form-error');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!f.reportValidity()) return;
+    const button = f.querySelector('[type=submit]');
+    button.disabled = true; err.textContent = '';
+    try {
+      const email = new FormData(f).get('email');
+      await api('/password/forgot', { method: 'POST', body: { email } });
+      frame(app, `
+        <p class="ob-eye">Check your email</p>
+        <h1 class="ob-h">Reset link sent</h1>
+        <p class="ob-sub">If an account exists for <b>${esc(email)}</b>, a link to reset your password is on its way. It works once and expires in 1 hour. Check your spam folder if you don't see it in a few minutes.</p>
+        <p class="ob-alt"><a href="/login" data-link>Back to log in</a></p>`);
+    } catch (ex) { err.textContent = ex.message; button.disabled = false; }
+  });
+}
+
+// The link from the reset email: choose a new password (every other device is signed out).
+export function resetPage(app) {
+  const token = new URLSearchParams(location.search).get('token') || '';
+  frame(app, `
+    <p class="ob-eye">Account help</p>
+    <h1 class="ob-h">Choose a new password</h1>
+    <form novalidate>
+      ${field('New password (8+ characters)', 'password', { type: 'password', required: true, attrs: 'autocomplete="new-password" minlength="8"' })}
+      ${field('Repeat new password', 'again', { type: 'password', required: true, attrs: 'autocomplete="new-password" minlength="8"' })}
+      <p class="form-error" role="alert"></p>
+      <button class="btn dark lg full" type="submit">Save new password</button>
+    </form>
+    <p class="ob-alt">Link not working? <a href="/forgot-password" data-link>Send a new one</a></p>`);
+  // Keep the token out of the address bar and history once it has been read.
+  history.replaceState(history.state, '', '/reset-password');
+  const f = app.querySelector('form'), err = f.querySelector('.form-error');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!f.reportValidity()) return;
+    const d = Object.fromEntries(new FormData(f));
+    if (d.password !== d.again) { err.textContent = 'The two passwords are not the same.'; return; }
+    const button = f.querySelector('[type=submit]');
+    button.disabled = true; err.textContent = '';
+    try {
+      const r = await api('/password/reset', { method: 'POST', body: { token, password: d.password } });
+      await loadSession();
+      go(r.role === 'client' ? '/couple' : '/studio', { replace: true });
+    } catch (ex) { err.textContent = ex.message; button.disabled = false; }
+  });
 }
 
 export async function invitePage(app, token) {

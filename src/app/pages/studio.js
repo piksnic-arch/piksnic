@@ -781,7 +781,7 @@ async function overviewTab(el, d) {
   el.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
   el.querySelector('[data-reopen]')?.addEventListener('click', async () => { await api(`/weddings/${w.id}/reopen-picks`, { method: 'POST' }); toast('The client can change their favourites again'); refresh(); });
   el.querySelector('[data-del]').addEventListener('click', async () => {
-    if (!(await confirmBox(`Delete ${w.couple} with all its photos and guests? This cannot be undone.`, 'Delete project'))) return;
+    if (!(await confirmBox(`Delete ${w.couple} with all its photos and guests? Its photos can be restored by piksnic support for 30 days.`, 'Delete project'))) return;
     await api('/weddings/' + w.id, { method: 'DELETE' }); toast('Wedding deleted'); go('/studio/weddings');
   });
 }
@@ -807,7 +807,8 @@ async function photosTab(el, d) {
       <button class="chip-btn" data-f="picked">Client's favourites ${d.photos.filter((p) => p.picked).length}</button>
       ${d.events.map((e) => `<button class="chip-btn" data-f="${e.id}">${esc(e.name)} ${d.photos.filter((p) => p.event_id === e.id).length}</button>`).join('')}</div>
     <div class="row-btns">${d.photos.some((p) => p.picked) ? '<button class="btn sm ghost" data-picklist>Download picks list</button>' : ''}
-    ${d.photos.length ? '<span class="small muted sel-tip">Drag across photos to select</span><button class="btn sm ghost" data-select>Select</button>' : ''}</div>
+    ${d.photos.length ? '<span class="small muted sel-tip">Drag across photos to select</span><button class="btn sm ghost" data-select>Select</button>' : ''}
+    <button class="btn sm ghost" data-trash>Recently deleted</button></div>
   </div>
   <div class="selbar" hidden role="region" aria-label="Selected photos">
     <b data-selcount>0 selected</b>
@@ -915,7 +916,7 @@ async function photosTab(el, d) {
   el.querySelector('[data-seldone]').addEventListener('click', () => { sel.clear(); selecting = false; syncSel(); });
   el.querySelector('[data-seldel]').addEventListener('click', async (e) => {
     const b = e.currentTarget, ids = [...sel], n = ids.length; if (!n) return;
-    if (!(await confirmBox(`Delete ${n} photo${n === 1 ? '' : 's'}? ${n === 1 ? 'It is' : 'They are'} removed from this project, its gallery and your storage. This cannot be undone.`, `Delete ${n}`))) return;
+    if (!(await confirmBox(`Delete ${n} photo${n === 1 ? '' : 's'}? ${n === 1 ? 'It is' : 'They are'} removed from this project, its gallery and your storage. You can restore ${n === 1 ? 'it' : 'them'} from “Recently deleted” for 30 days.`, `Delete ${n}`))) return;
     const release = holdUpdates(); b.disabled = true; b.textContent = 'Deleting…';
     let done = 0;
     try {
@@ -923,6 +924,28 @@ async function photosTab(el, d) {
       toast(`${done} photo${done === 1 ? '' : 's'} deleted`);
     } catch (ex) { toast(done ? `${done} deleted. ${ex.message}` : ex.message, 'bad'); }
     finally { release(); refresh(); }
+  });
+  // Deleted photos stay restorable for 30 days.
+  el.querySelector('[data-trash]')?.addEventListener('click', async () => {
+    let items;
+    try { items = await api(`/weddings/${w.id}/trash`); } catch (ex) { return toast(ex.message, 'bad'); }
+    modal({
+      title: 'Recently deleted', wide: true, submitLabel: 'Restore selected',
+      html: items.length
+        ? `<p class="small muted">Photos deleted in the last 30 days. Choose the ones to put back into this project.</p>
+           <label class="trash-all"><input type="checkbox" data-trash-all /> Select all ${items.length}</label>
+           <ul class="trash-list">${items.map((t) => `<li><label><input type="checkbox" name="t${t.id}" value="${t.id}" /> <span>${esc(t.filename || 'Photo ' + t.photo_id)}</span><span class="small muted">removed for good on ${esc(t.purge_on)}</span></label></li>`).join('')}</ul>`
+        : '<p class="lead">Nothing here. Photos you delete can be restored here for 30 days.</p>',
+      onSubmit: items.length ? async (data) => {
+        const ids = Object.values(data).map(Number).filter(Boolean);
+        if (!ids.length) throw new Error('Choose at least one photo.');
+        let restored = 0;
+        for (let i = 0; i < ids.length; i += 90) restored += (await api(`/weddings/${w.id}/trash/restore`, { method: 'POST', body: { ids: ids.slice(i, i + 90) } })).restored;
+        toast(`${restored} photo${restored === 1 ? '' : 's'} restored`);
+        refresh();
+      } : null,
+      onOpen: (dlg) => dlg.querySelector('[data-trash-all]')?.addEventListener('change', (e) => dlg.querySelectorAll('.trash-list input').forEach((c) => { c.checked = e.target.checked; })),
+    });
   });
   el.querySelector('[data-picklist]')?.addEventListener('click', () => {
     const rows = [['photo_id', 'file_name', 'function'], ...d.photos.filter((p) => p.picked).map((p) => [p.id, p.filename, evName[p.event_id] || ''])];
@@ -952,6 +975,9 @@ async function photosTab(el, d) {
         form.append('full', p.full, 'full.jpg'); form.append('thumb', p.thumb, 'thumb.jpg');
         form.append('faces', JSON.stringify(p.faces)); form.append('width', p.width); form.append('height', p.height);
         form.append('filename', f.name); form.append('event_id', eventId);
+        // The untouched original goes along for full-quality downloads (JPEG, PNG, WebP, HEIC up to 35 MB).
+        const raw = f.file || f;
+        if (raw instanceof Blob && raw.size <= 35 * 1024 * 1024 && /^image\/(jpeg|png|webp|heic|heif|avif)$/.test(raw.type || '')) form.append('original', raw, f.name);
         await api(`/weddings/${w.id}/photos`, { method: 'POST', form });
         ok++; faces += p.faces.length; if (p.faceError) unindexed++;
       } catch (ex) {

@@ -108,6 +108,9 @@ export function landing(app, session, shared = false) {
     <footer class="lx-foot">
       <span>© ${new Date().getFullYear()} <span class="pk-name">piksnic</span></span>
       <a href="/find" data-link>Guest? Find your photos</a>
+      <a href="/privacy" data-link>Privacy</a>
+      <a href="/terms" data-link>Terms</a>
+      <a href="mailto:support@piksnic.com">Contact</a>
     </footer>
   </section>`;
 

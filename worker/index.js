@@ -4,6 +4,7 @@ import { detectMedia, rawPhoto, unsupportedMedia } from '../src/app/import-types
 import { fetchImportSource } from './imports.js';
 import { packageInfo, packageRoute } from './packages.js';
 import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
+import { clientIp, rateLimit, clearLimit, mailOn, sendEmail, emailLayout, siteOrigin, trashPhotos, trashProject, restorePhotos, listTrash, maintenance, backupStatus } from './launch.js';
 // Keep the Worker self-contained: the publishing target uploads one ES module.
 // Quotations and public-source imports. No provider credentials are stored or accepted.
 const image = v => typeof v === 'string' && ((/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 650000) || /^\/api\/quote-images\/[a-f0-9]{48}$/.test(v) || /^\/demo\/wedding-[a-z-]+\.jpg$/.test(v)) ? v : '';
@@ -91,9 +92,13 @@ export async function toolsRoute(req, env, user, path, { json, need, requirePhot
     return json({ document: JSON.parse(q.document) });
   }
   if ((m = path.match(/^\/quote-images\/([a-f0-9]{48})$/)) && method === 'GET') {
-    const img = await env.DB.prepare('SELECT mime, data FROM quote_images WHERE token = ?').bind(m[1]).first();
+    const img = await env.DB.prepare('SELECT studio_id, mime, data FROM quote_images WHERE token = ?').bind(m[1]).first();
     need(img, 404, 'Photo not found');
-    return new Response(img.data, { headers: { 'content-type': img.mime, 'x-piksnic-cache': 'immutable', 'x-content-type-options': 'nosniff' } });
+    // Only the studio itself, or anyone holding a quotation that is still shared and shows this photo.
+    const own = user?.studio_id === img.studio_id;
+    const shared = own || await env.DB.prepare('SELECT 1 FROM quotations WHERE studio_id = ? AND share_token IS NOT NULL AND instr(document, ?) > 0 LIMIT 1').bind(img.studio_id, m[1]).first();
+    need(shared, 404, 'Photo not found');
+    return new Response(img.data, { headers: { 'content-type': img.mime, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } });
   }
   if (path === '/portfolio') {
     requirePhotographer(user);
@@ -221,6 +226,7 @@ export async function verifyGoogleToken(token, clientId, nonce) {
 const SESSION_DAYS = 30;
 const MATCH_THRESHOLD = 0.45; // face distance; lower is stricter (same person ~0.1–0.4, lookalikes ~0.5)
 const MAX_FULL_BYTES = 1_900_000;
+const ORIGINAL_MAX = 35 * 1024 * 1024;
 const FREE_STORAGE_GB = 2; // storage meter for free studios (paid plans raise studios.storage_gb)
 // ---------- plans ----------
 // Shown on the pricing section from src/app/plans.js (keep the numbers the same). Prices in rupees, excluding GST.
@@ -542,6 +548,7 @@ async function googleIdentity(req, env, credential) {
 }
 const googleNonceCookie = (nonce, age = 600) => `google_nonce=${nonce}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
 async function googleLogin(req, env) {
+  await rateLimit(env, 'google-ip:' + clientIp(req), 40, 900, HttpError);
   const b = await body(req), identity = await googleIdentity(req, env, b.credential);
   let u = await env.DB.prepare('SELECT id, role FROM users WHERE google_sub = ?').bind(identity.sub).first();
   if (!u) {
@@ -559,6 +566,7 @@ async function googleLogin(req, env) {
 
 async function signup(req, env) {
   requireAuthOrigin(req);
+  await rateLimit(env, 'signup-ip:' + clientIp(req), 20, 3600, HttpError, 'Too many new accounts from this network. Please try again later.');
   const b = await body(req);
   const google = b.credential ? await googleIdentity(req, env, b.credential) : null;
   if (google) b.email = google.email;
@@ -594,7 +602,68 @@ async function signup(req, env) {
   if (google) await env.DB.prepare('UPDATE users SET google_sub = ? WHERE id = ?').bind(google.sub, u.id).run();
   const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': await startSession(env, u.id) });
   if (google) headers.append('set-cookie', googleNonceCookie('', 0));
+  if (mailOn(env)) {
+    const origin = siteOrigin(req, env), photographer = role === 'photographer';
+    await sendEmail(env, { to: email, subject: photographer ? `Welcome to piksnic, ${name}` : 'Welcome to piksnic',
+      html: emailLayout({ heading: `Welcome, ${name}`, lines: photographer
+        ? [`Your studio <b>${studio.replace(/[<>&"]/g, '')}</b> is ready. Create a project, upload photos and share a private gallery with your clients.`]
+        : ['Your piksnic account is ready. Use the gallery link and key from your photographer to see your photos.'],
+        button: { label: photographer ? 'Open my studio' : 'Open piksnic', url: origin + (photographer ? '/studio' : '/login') } }),
+      text: `Welcome to piksnic, ${name}. ${origin}${photographer ? '/studio' : '/login'}` });
+  }
   return new Response(JSON.stringify({ ok: true, role }), { status: 201, headers });
+}
+
+// ---------- password recovery ----------
+async function forgotPassword(req, env) {
+  requireAuthOrigin(req);
+  const b = await body(req);
+  const email = str(b.email, 120).toLowerCase();
+  need(isEmail(email), 400, 'Please enter a valid email');
+  await rateLimit(env, 'forgot-ip:' + clientIp(req), 10, 3600, HttpError);
+  await rateLimit(env, 'forgot:' + email, 3, 3600, HttpError, 'A reset link was already sent to this email. Please check your inbox and spam folder');
+  need(mailOn(env), 503, 'Password reset emails are not available yet. Please contact support@piksnic.com.');
+  const u = await env.DB.prepare('SELECT id, name FROM users WHERE email = ?').bind(email).first();
+  // The same answer whether or not the account exists, so emails cannot be discovered.
+  if (u) {
+    const token = randomHex(32);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at <= datetime('now')").bind(u.id),
+      env.DB.prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 hour'))").bind(await sha256(token), u.id),
+    ]);
+    const url = `${siteOrigin(req, env)}/reset-password?token=${token}`;
+    await sendEmail(env, { to: email, subject: 'Reset your piksnic password',
+      html: emailLayout({ heading: 'Reset your password', lines: [`Hi ${String(u.name || '').replace(/[<>&"]/g, '')}, someone (hopefully you) asked to reset the password for your piksnic account.`],
+        button: { label: 'Choose a new password', url }, after: ['This link works once and expires in 1 hour. If you did not ask for it, you can ignore this email; your password stays the same.'] }),
+      text: `Reset your piksnic password (link expires in 1 hour): ${url}` });
+  }
+  return json({ ok: true });
+}
+async function resetPassword(req, env) {
+  requireAuthOrigin(req);
+  await rateLimit(env, 'reset-ip:' + clientIp(req), 20, 3600, HttpError);
+  const b = await body(req);
+  const token = String(b.token || '');
+  need(/^[a-f0-9]{64}$/.test(token), 400, 'This reset link is not valid. Please ask for a new one.');
+  const next = String(b.password || '');
+  need(next.length >= 8, 400, 'The new password must be at least 8 characters');
+  need(next.length <= 200, 400, 'That password is too long');
+  const th = await sha256(token);
+  const r = await env.DB.prepare("SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')").bind(th).first();
+  need(r, 400, 'This reset link has expired or was already used. Please ask for a new one.');
+  const used = await env.DB.prepare("UPDATE password_resets SET used_at = datetime('now') WHERE token_hash = ? AND used_at IS NULL").bind(th).run();
+  need(used.meta.changes, 400, 'This reset link has expired or was already used. Please ask for a new one.');
+  const h = await hashPassword(next);
+  const u = await env.DB.prepare('SELECT id, role, email FROM users WHERE id = ?').bind(r.user_id).first();
+  need(u, 400, 'This account no longer exists.');
+  // A new password signs out every device, then signs this one in.
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').bind(h.hash, h.salt, u.id),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
+    env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?').bind(u.id),
+  ]);
+  await clearLimit(env, 'login:' + u.email);
+  return json({ ok: true, role: u.role }, 200, { 'set-cookie': await startSession(env, u.id) });
 }
 
 function requireAuthOrigin(req, jsonBody = true) {
@@ -605,9 +674,13 @@ async function login(req, env) {
   requireAuthOrigin(req);
   const b = await body(req);
   const email = str(b.email, 120).toLowerCase();
+  // Slow down password guessing: 10 tries per email and 30 per network in 15 minutes.
+  await rateLimit(env, 'login-ip:' + clientIp(req), 30, 900, HttpError);
+  await rateLimit(env, 'login:' + email, 10, 900, HttpError, 'Too many login attempts for this email. Please wait or reset your password.');
   const u = await env.DB.prepare('SELECT id, role, password_hash, salt FROM users WHERE email = ?').bind(email).first();
   const { hash } = await hashPassword(String(b.password || ''), u ? u.salt : '00'.repeat(16));
   need(u && safeEqual(hash, u.password_hash), 401, 'Email or password is incorrect');
+  await clearLimit(env, 'login:' + email);
   return json({ ok: true, role: u.role }, 200, { 'set-cookie': await startSession(env, u.id) });
 }
 
@@ -852,6 +925,9 @@ async function enterWithKey(req, env) {
   const user = await currentUser(req, env);
   need(user, 401, 'Please sign in before entering your gallery key.');
   need(req.headers.get('origin') === new URL(req.url).origin && req.headers.get('content-type')?.startsWith('application/json'), 403, 'Please enter your key from this website.');
+  // Keys are 12 random characters; still, stop anyone trying many keys.
+  await rateLimit(env, 'key:' + user.id, 15, 900, HttpError, 'Too many key attempts. Please wait and check the key with your photographer');
+  await rateLimit(env, 'key-ip:' + clientIp(req), 40, 900, HttpError, 'Too many key attempts. Please wait and check the key with your photographer');
   const b = await body(req);
   const role = b.role === 'client' ? 'client' : b.role === 'guest' ? 'guest' : '';
   need(role, 400, 'Please choose who you are');
@@ -1079,14 +1155,20 @@ async function updateAccount(req, env, user) {
 }
 async function changePassword(req, env, user) {
   need(user, 401, 'Please log in');
+  await rateLimit(env, 'change-pw:' + user.id, 10, 900, HttpError);
   const b = await body(req);
   const u = await env.DB.prepare('SELECT password_hash, salt FROM users WHERE id = ?').bind(user.id).first();
   const { hash } = await hashPassword(String(b.current || ''), u.salt);
   need(safeEqual(hash, u.password_hash), 400, 'Your current password is not correct');
   const next = String(b.password || '');
   need(next.length >= 8, 400, 'The new password must be at least 8 characters');
+  need(next.length <= 200, 400, 'That password is too long');
   const h = await hashPassword(next);
-  await env.DB.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').bind(h.hash, h.salt, user.id).run();
+  // Other devices are signed out; this one stays signed in.
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').bind(h.hash, h.salt, user.id),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(user.id, await sha256(cookie(req, 'sid') || '')),
+  ]);
   return json({ ok: true });
 }
 
@@ -1231,7 +1313,9 @@ async function deleteWedding(env, user, id) {
     need(s3On(env), 503, 'Cloud storage is not connected.');
     await s3Delete(env, videoKeys.map(v => v.blob_key));
   }
-  await dropFiles(env, (await db.prepare("SELECT blob_key FROM photos WHERE wedding_id = ? AND blob_key != ''").bind(id).all()).results);
+  // The project and its photos stay restorable for 30 days (their files are removed by the trash purge).
+  await trashProject(env, id);
+  await trashPhotos(env, (await db.prepare('SELECT id FROM photos WHERE wedding_id = ?').bind(id).all()).results.map((r) => r.id));
   await db.batch([
     db.prepare('DELETE FROM gallery_videos WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM photo_blobs WHERE photo_id IN (SELECT id FROM photos WHERE wedding_id = ?)').bind(id),
@@ -1415,7 +1499,9 @@ async function uploadPhoto(req, env, user, wid, original = false) {
     need(count.n < pack.photo_limit, 403, 'This event has reached its package photo allowance.');
   }
   const maxBytes = original && s3On(env) ? 35 * 1024 * 1024 : MAX_FULL_BYTES;
-  need(Number(req.headers.get('content-length') || 0) <= maxBytes + 450_000, 413, 'Photo is too large for the configured storage');
+  // Normal uploads may also carry the untouched original (up to 35 MB) next to the display copy.
+  const origMax = !original ? ORIGINAL_MAX : 0;
+  need(Number(req.headers.get('content-length') || 0) <= maxBytes + origMax + 450_000, 413, 'Photo is too large for the configured storage');
   let form;
   try { form = await req.formData(); } catch { throw new HttpError(400, 'Please upload a photo using the upload form.'); }
   form.delete('_import_path');
@@ -1423,6 +1509,15 @@ async function uploadPhoto(req, env, user, wid, original = false) {
   need(full && thumb && typeof full.arrayBuffer === 'function' && typeof thumb.arrayBuffer === 'function', 400, 'Missing photo');
   need(full.size <= maxBytes && thumb.size <= 400_000, 413, 'Photo is too large for the configured storage');
   const fullBuf = await full.arrayBuffer(), thumbBuf = await thumb.arrayBuffer();
+  const orig = form.get('original');
+  form.delete('original');
+  // Without a bucket the original is ignored (the database keeps only the display copy).
+  if (orig && typeof orig.arrayBuffer === 'function' && origMax && s3On(env)) {
+    need(orig.size <= origMax, 413, 'The original file is larger than 35 MB.');
+    const origBuf = await orig.arrayBuffer(), kind = detectMedia(new Uint8Array(origBuf, 0, Math.min(origBuf.byteLength, 4096)));
+    need(kind?.kind === 'photo', 400, unsupportedMedia);
+    form.set('_orig', new Blob([origBuf], { type: kind.mime }));
+  }
   const detected = original ? detectMedia(fullBuf) : null;
   if (original) need(detected?.kind === 'photo' && !rawPhoto(String(form.get('filename') || '')), 400, unsupportedMedia);
   const dimensions = !original || detected.mime === 'image/jpeg' ? jpegDimensions(fullBuf) : { width: Number(form.get('width')), height: Number(form.get('height')) };
@@ -1501,10 +1596,13 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
   faces = Array.isArray(faces) ? faces.slice(0, 60).map(b64ToDescriptor) : [];
   // Files go to the cloud bucket first, so a photo row never exists without its files.
   const key = s3On(env) ? `photos/${w.studio_id}/${wid}/${randomHex(12)}` : '';
-  let p;
+  let p, origBytes = 0;
   try {
   if (key) {
-    const writes = await Promise.allSettled([s3Put(env, `${key}-full.jpg`, fullBuf, form.get('_original_mime') || 'image/jpeg'), s3Put(env, `${key}-thumb.jpg`, thumbBuf)]);
+    const origFile = form.get('_orig');
+    if (origFile) origBytes = origFile.size;
+    const writes = await Promise.allSettled([s3Put(env, `${key}-full.jpg`, fullBuf, form.get('_original_mime') || 'image/jpeg'), s3Put(env, `${key}-thumb.jpg`, thumbBuf),
+      ...(origFile ? [s3Put(env, `${key}-orig`, await origFile.arrayBuffer(), origFile.type)] : [])]);
     const failed = writes.find((r) => r.status === 'rejected');
     if (failed) throw failed.reason;
   }
@@ -1524,6 +1622,7 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
     ]),
     ...faces.map((d) => env.DB.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(p.id, wid, d.buffer)),
   ];
+  if (origBytes) rows.push(env.DB.prepare('UPDATE photos SET original_bytes = ? WHERE id = ?').bind(origBytes, p.id));
   if (rows.length) await env.DB.batch(rows);
   if (!w.cover_photo_id) await env.DB.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(p.id, wid).run();
   return json({ id: p.id, faces: faces.length }, 201);
@@ -1534,7 +1633,7 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
       env.DB.prepare('UPDATE weddings SET cover_photo_id = NULL WHERE cover_photo_id = ?').bind(p.id),
       env.DB.prepare('DELETE FROM photos WHERE id = ?').bind(p.id),
     ]);
-    if (key) await s3Delete(env, [`${key}-full.jpg`, `${key}-thumb.jpg`]).catch((err) => console.error('upload cleanup failed', err));
+    if (key) await s3Delete(env, [`${key}-full.jpg`, `${key}-thumb.jpg`, `${key}-orig`]).catch((err) => console.error('upload cleanup failed', err));
     throw e;
   }
 }
@@ -1558,7 +1657,7 @@ async function deletePhoto(env, user, id) {
   requirePhotographer(user);
   const p = await env.DB.prepare('SELECT p.id, p.wedding_id, p.blob_key FROM photos p JOIN weddings w ON w.id = p.wedding_id WHERE p.id = ? AND w.studio_id = ?').bind(id, user.studio_id).first();
   need(p, 404, 'Photo not found');
-  await dropFiles(env, [p]);
+  await trashPhotos(env, [id]);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM photo_blobs WHERE photo_id = ?').bind(id),
     env.DB.prepare('DELETE FROM faces WHERE photo_id = ?').bind(id),
@@ -1583,8 +1682,8 @@ async function deletePhotos(req, env, user, wid) {
     const part = ids.slice(i, i + 90), q = part.map(() => '?').join(',');
     const rows = (await env.DB.prepare(`SELECT id, blob_key FROM photos WHERE wedding_id = ? AND id IN (${q})`).bind(wid, ...part).all()).results;
     if (!rows.length) continue;
-    await dropFiles(env, rows);
     const own = rows.map((r) => r.id), oq = own.map(() => '?').join(',');
+    await trashPhotos(env, own);
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM photo_blobs WHERE photo_id IN (${oq})`).bind(...own),
       env.DB.prepare(`DELETE FROM faces WHERE photo_id IN (${oq})`).bind(...own),
@@ -1603,7 +1702,7 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   // Only a logged-in person with live access gets the file; the address alone is never enough.
   need(user, 401, 'Please log in');
   const p = await env.DB.prepare(
-    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, p.original_mime, p.filename, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download,
+    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, p.original_mime, p.original_bytes, p.filename, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download,
        EXISTS(SELECT 1 FROM users u WHERE u.studio_id = w.studio_id AND u.email LIKE '%@demo.local') AS demo
      FROM photos p JOIN weddings w ON w.id = p.wedding_id JOIN studios s ON s.id = w.studio_id WHERE p.id = ?`
   ).bind(id).first();
@@ -1621,6 +1720,12 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   need(ok, 403, 'Not allowed');
   if (dl) need(canDl, 403, 'Downloads are turned off for this gallery');
   // Viewing is not permission to retrieve the clean original when downloads are disabled.
+  // Downloads get the untouched original when the upload kept one.
+  if (dl && p.original_bytes && p.blob_key && s3On(env)) {
+    const r = await s3(env, 'GET', `${p.blob_key}-orig`);
+    if (r.ok) return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=300', vary: 'cookie', 'x-content-type-options': 'nosniff',
+      'content-disposition': `attachment; filename="photo-${id}"; filename*=UTF-8''${encodeURIComponent(p.filename.toWellFormed()).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))}` } });
+  }
   const previewOnly = !dl && ['image/heic','image/heif','image/tiff'].includes(p.original_mime);
   const servedKind = previewOnly || (kind === 'full' && !a.owner && !canDl) ? 'thumb' : kind;
   const file = await photoFile(env, id, servedKind);
@@ -1952,6 +2057,13 @@ async function api(req, env, url, ctx) {
     await env.DB.prepare('INSERT INTO sales_requests (name, contact, company, message) VALUES (?, ?, ?, ?)').bind(str(b.name, 80), str(b.contact, 120), str(b.company, 120), str(b.message, 2000)).run(); return json({ ok: true }); }
   if (p === '/login' && m === 'POST') return login(req, env);
   if (p === '/logout' && m === 'POST') return logout(req, env);
+  if (p === '/password/forgot' && m === 'POST') return forgotPassword(req, env);
+  if (p === '/password/reset' && m === 'POST') return resetPassword(req, env);
+  if (p === '/mail/status' && m === 'GET') return json({ email: mailOn(env) });
+  if (p === '/backup/status' && m === 'GET') {
+    need(user && String(env.ADMIN_EMAILS || 'vivekwanpartiwar@gmail.com,piksnic@gmail.com').toLowerCase().split(',').map((e) => e.trim()).includes(user.email), 404, 'Not found');
+    return json(await backupStatus(env));
+  }
   if (p === '/demo' && m === 'POST') return demo(req, env, user);
   if ((r = p.match(/^\/watermark\/(\d+)$/)) && m === 'GET') return serveWatermark(env, +r[1]);
   if (p === '/studio/watermark' && m === 'POST') return saveWatermark(req, env, user);
@@ -1992,6 +2104,13 @@ async function api(req, env, url, ctx) {
     if (m === 'DELETE') return deleteWedding(env, user, wid);
   }
   if ((r = p.match(/^\/weddings\/(\d+)\/photos\/delete$/)) && m === 'POST') return deletePhotos(req, env, user, +r[1]);
+  if ((r = p.match(/^\/weddings\/(\d+)\/trash$/)) && m === 'GET') { const w = await ownWedding(env, user, +r[1]); return json(await listTrash(env, w.studio_id, w.id)); }
+  if ((r = p.match(/^\/weddings\/(\d+)\/trash\/restore$/)) && m === 'POST') {
+    const w = await ownWedding(env, user, +r[1]), b = await body(req);
+    const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    need(ids.length && ids.length <= 90, 400, 'Choose between 1 and 90 photos to restore');
+    return json({ ok: true, restored: await restorePhotos(env, w.studio_id, w.id, ids) });
+  }
   if ((r = p.match(/^\/weddings\/(\d+)\/(events|tasks|payments|photos|reopen-picks)$/))) {
     const wid = parseInt(r[1], 10), what = r[2];
     if (what === 'events' && m === 'POST') return createEvent(req, env, user, wid);
@@ -2053,6 +2172,8 @@ const RELEASE_ID = typeof __PIKSNIC_BUILD_ID__ === 'string' ? __PIKSNIC_BUILD_ID
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    // The bare domain always moves to www (once its DNS points here).
+    if (url.hostname === 'piksnic.com') { url.hostname = 'www.piksnic.com'; return Response.redirect(url.toString(), 301); }
     if (url.pathname.startsWith('/api/')) {
       let response;
       try {
@@ -2060,6 +2181,7 @@ export default {
           return json(req.method === 'HEAD' ? null : { release: RELEASE_ID }, 200, { 'cache-control': 'private, no-store, max-age=0', 'cdn-cache-control': 'no-store', 'x-piksnic-release': RELEASE_ID });
         }
         ctx?.waitUntil(sweepPhotos(env).catch((e) => console.error('photo sweep', e)));
+        ctx?.waitUntil(maintenance(env, { s3, s3On, s3Delete }).catch((e) => console.error('maintenance', e)));
         response = await api(req, env, url, ctx);
       } catch (e) {
         if (e instanceof HttpError) response = fail(e.status, e.message);
@@ -2072,6 +2194,8 @@ export default {
       headers.set('CDN-Cache-Control', 'no-store');
       headers.set('X-Piksnic-Release', RELEASE_ID);
       headers.set('X-Content-Type-Options', 'nosniff');
+      headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
       return new Response(response.body, { status: response.status, headers });
     }
     let res = await env.ASSETS.fetch(req);
@@ -2092,7 +2216,10 @@ export default {
       headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
       headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
       headers.set('X-Content-Type-Options', 'nosniff');
-      if (/^\/(?:studio|couple|signup|login|p|g|a|invite|find|prototype)(?:\/|\.|$)/.test(url.pathname)) headers.set('X-Robots-Tag', 'noindex, noarchive');
+      headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      headers.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+      ctx?.waitUntil(maintenance(env, { s3, s3On, s3Delete }).catch((e) => console.error('maintenance', e)));
+      if (/^\/(?:studio|couple|signup|login|reset-password|p|g|a|invite|find|prototype)(?:\/|\.|$)/.test(url.pathname)) headers.set('X-Robots-Tag', 'noindex, noarchive');
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
     return res;

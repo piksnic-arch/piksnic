@@ -34,13 +34,16 @@ async function freePort() {
 try {
   await run('npm', ['run', 'check:release']);
   await run('npm', ['test']);
+  // The synthetic local bucket (SeaweedFS on 127.0.0.1:9100) is used automatically when it is running.
+  var localS3 = !!process.env.RELEASE_TEST_S3 || await fetch('http://127.0.0.1:9100/', { signal: AbortSignal.timeout(1000) }).then(() => true, () => false);
+  console.log(localS3 ? 'Local synthetic bucket: on (videos and storage workflows run)' : 'Local synthetic bucket: off (videos workflow skipped)');
   await run(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--outDir', '.release-dist']);
   await run(process.execPath, ['tests/worker-bundle.mjs']);
   await writeFile(config, JSON.stringify({
     name: 'piksnic-isolated-release-check', main: resolve('.release-dist/_worker.js'),
     compatibility_date: '2026-09-01', compatibility_flags: ['nodejs_compat'],
     // Videos need a bucket: RELEASE_TEST_S3=1 uses the local synthetic SeaweedFS bucket (never real credentials).
-    vars: { GOOGLE_CLIENT_ID: '', ...(process.env.RELEASE_TEST_S3 ? { S3_ENDPOINT: 'http://127.0.0.1:9100', S3_BUCKET: 'piksnic-video-test', S3_ACCESS_KEY_ID: 'synthetic', S3_SECRET_ACCESS_KEY: 'syntheticvideo' } : {}) },
+    vars: { GOOGLE_CLIENT_ID: '', ...(localS3 ? { S3_ENDPOINT: 'http://127.0.0.1:9100', S3_BUCKET: 'piksnic-video-test', S3_ACCESS_KEY_ID: 'synthetic', S3_SECRET_ACCESS_KEY: 'syntheticvideo' } : {}) },
     assets: { directory: resolve('.release-dist'), binding: 'ASSETS', run_worker_first: true },
     d1_databases: [{ binding: 'DB', database_name: 'release-check-only', database_id: 'release-check-only', migrations_dir: resolve('migrations') }]
   }), { mode: 0o600 });
@@ -61,8 +64,9 @@ try {
   }
   assert(ready, `Isolated server must start: ${serverOutput}`);
   const failures = [];
-  for (const file of ['navigation-performance.mjs', 'my-studio.mjs', 'studio-tools.mjs', 'google-auth-ui.mjs', 'draft-refresh.mjs', 'quote-canvas.mjs', 'quote-references.mjs', 'quote-scrolling.mjs', 'existing-updates.mjs', 'portfolio-ui.mjs', 'packages-ui.mjs', 'videos-ui.mjs']) {
+  for (const file of ['navigation-performance.mjs', 'my-studio.mjs', 'studio-tools.mjs', 'google-auth-ui.mjs', 'draft-refresh.mjs', 'quote-canvas.mjs', 'quote-references.mjs', 'quote-scrolling.mjs', 'existing-updates.mjs', 'portfolio-ui.mjs', 'packages-ui.mjs', 'videos-ui.mjs', 'smooth-navigation.mjs', 'motion.mjs']) {
     if (process.env.RELEASE_WORKFLOWS && !process.env.RELEASE_WORKFLOWS.split(',').includes(file)) continue;
+    if (file === 'videos-ui.mjs' && !localS3) { console.log('SKIP videos-ui.mjs: needs the local synthetic bucket'); continue; }
     try { await run(process.execPath, ['tests/' + file]); }
     catch (error) { failures.push(file); console.error('FAILED workflow:', file, error.message); }
   }
