@@ -123,9 +123,11 @@ export function landing(app, session, shared = false) {
 
     <section class="ec-promo" aria-labelledby="ec-promo-h">
       <p class="ec-kicker"><span class="ec-star" aria-hidden="true">✦</span> Introducing <b>Piksnic Event Cloud</b></p>
-      <h2 id="ec-promo-h">One Event. Every Memory.</h2>
-      <p class="ec-promo-sub">Captured by everyone. Connected by <span class="pk-name">piksnic</span>.</p>
-      <p class="ec-offer">Launch offer · Pay for 3 months, get <b>1 month free</b></p>
+      <h2 id="ec-promo-h">One Gallery for Everyone.</h2>
+      <p class="ec-promo-sub">Let photographers and guests upload, share and find their photos with AI facial recognition.</p>
+      <p class="ec-promo-pay">Pay once. No subscription.</p>
+      <p class="ec-promo-from">Starting at <b>₹1,999</b> · 10,000 photos</p>
+      <p class="ec-offer">Launch offer: 3 months + <b>1 month free</b></p>
       <a class="lx-btn light" href="/event-cloud" data-link>Explore Event Cloud</a>
     </section>
 
