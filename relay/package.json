@@ -1,0 +1,19 @@
+{
+  "name": "piksnic-camera-relay",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Receives photos from cameras over FTP/FTPS and forwards them to piksnic.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@vladmandic/face-api": "^1.7.15",
+    "ftp-srv": "^4.6.3",
+    "playwright": "^1.65.1",
+    "sharp": "^0.34.5"
+  }
+}

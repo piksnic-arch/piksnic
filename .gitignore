@@ -15,3 +15,5 @@ backups/
 *.db
 *.pem
 *.key
+.live-test-dist
+relay/spool
