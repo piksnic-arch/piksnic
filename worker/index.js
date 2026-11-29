@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { detectMedia, rawPhoto, unsupportedMedia } from '../src/app/import-types.js';
 import { fetchImportSource } from './imports.js';
 import { packageInfo, packageRoute } from './packages.js';
+import { eventCloudRoute } from './event-cloud.js';
 import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
 import { clientIp, rateLimit, clearLimit, mailOn, sendEmail, emailLayout, siteOrigin, trashPhotos, trashProject, restorePhotos, listTrash, maintenance, backupStatus } from './launch.js';
 // Keep the Worker self-contained: the publishing target uploads one ES module.
@@ -2057,6 +2058,8 @@ async function api(req, env, url, ctx) {
   if (p === '/signup' && m === 'POST') return signup(req, env);
   if (p === '/sales' && m === 'POST') { const b = await body(req); need(str(b.name) && str(b.contact), 400, 'Please add your name and email or phone.');
     await env.DB.prepare('INSERT INTO sales_requests (name, contact, company, message) VALUES (?, ?, ?, ?)').bind(str(b.name, 80), str(b.contact, 120), str(b.company, 120), str(b.message, 2000)).run(); return json({ ok: true }); }
+  const eventCloud = await eventCloudRoute(req, env, user, p, { need, json, body, rateLimit, clientIp, HttpError });
+  if (eventCloud) return eventCloud;
   if (p === '/login' && m === 'POST') return login(req, env);
   if (p === '/logout' && m === 'POST') return logout(req, env);
   if (p === '/password/forgot' && m === 'POST') return forgotPassword(req, env);

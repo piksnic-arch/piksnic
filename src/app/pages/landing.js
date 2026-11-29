@@ -121,6 +121,14 @@ export function landing(app, session, shared = false) {
       <p class="lx-gst">All prices exclude GST. Videos use one photo slot per 2 MB.</p>
     </div>
 
+    <section class="ec-promo" aria-labelledby="ec-promo-h">
+      <p class="ec-kicker"><span class="ec-star" aria-hidden="true">✦</span> Introducing <b>Piksnic Event Cloud</b></p>
+      <h2 id="ec-promo-h">One Event. Every Memory.</h2>
+      <p class="ec-promo-sub">Captured by everyone. Connected by <span class="pk-name">piksnic</span>.</p>
+      <p class="ec-offer">Launch offer · Pay for 3 months, get <b>1 month free</b></p>
+      <a class="lx-btn light" href="/event-cloud" data-link>Explore Event Cloud</a>
+    </section>
+
     <div class="lx-trust">
       <div class="lx-trust-head">
         <div><p class="lx-eye"><i></i>Loved by photographers</p><h2>Trusted by 5K+ users</h2></div>
