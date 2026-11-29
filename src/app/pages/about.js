@@ -4,7 +4,7 @@ import { landingTop } from './landing.js';
 // Brands shown under "100+ Brands We've Worked With": genuine collaborations only (confirmed by the owner, 29 Nov 2026).
 // Logo files in public/brands/. Kind: m = one-colour logo drawn in white, c = logo in its own colours, a = app icon (own colours, larger).
 const BRANDS = [
-  ['canon.svg', 'Canon', 'c'], ['sony.svg', 'Sony', 'm'], ['photoshop.svg', 'Photoshop', 'a'], ['nikon.svg', 'Nikon', 'm'], ['fujifilm.svg', 'Fujifilm', 'm'],
+  ['canon.svg', 'Canon', 'c'], ['nikon.svg', 'Nikon', 'm'], ['photoshop.svg', 'Photoshop', 'a'], ['sony.svg', 'Sony', 'm'], ['fujifilm.svg', 'Fujifilm', 'm'],
   ['lightroom.svg', 'Lightroom', 'a'], ['dji.svg', 'DJI', 'm'], ['leica.svg', 'Leica', 'm'], ['premierepro.svg', 'Premiere Pro', 'a'],
   ['panasonic.svg', 'Panasonic Lumix', 'm'], ['sigma.svg', 'Sigma', 'm'], ['davinciresolve.svg', 'DaVinci Resolve', 'm'], ['tamron.svg', 'Tamron', 'c'],
   ['finalcutpro.png', 'Final Cut Pro', 'a'], ['godox.svg', 'Godox', 'm'], ['hasselblad.svg', 'Hasselblad', 'm'], ['captureone.png', 'Capture One', 'a'],
