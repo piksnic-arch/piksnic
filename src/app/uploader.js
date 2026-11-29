@@ -257,11 +257,13 @@ export function createUploader({ wid, eventId = '', via = '', onChange = () => {
         return finish(it, 'duplicate');
       }
       try {
-        await Promise.all([put(st.put.full, it.prep.full, 'image/jpeg'), put(st.put.thumb, it.prep.thumb, 'image/jpeg')]);
+        // Each file retries on its own, so one dropped request doesn't restart the whole photo.
+        const putRetry = (url, blob) => retry(() => put(url, blob, 'image/jpeg'), { tries: 4, gate, onRetry: (e) => { if (e.direct && !s.directOk && ++s.directFails >= 3) throw e; } });
+        await Promise.all([putRetry(st.put.full, it.prep.full), putRetry(st.put.thumb, it.prep.thumb)]);
         s.directOk++; s.directFails = 0;
       } catch (e) {
         // The bucket never answered the browser (no CORS rule yet): use the standard upload for the rest.
-        if (e.direct && !s.directOk && ++s.directFails >= 3) { s.mode = 'proxy'; e.status = 503; }
+        if (e.direct && !s.directOk && s.directFails >= 3) { s.mode = 'proxy'; e.status = 503; }
         throw e;
       }
       let c;
@@ -274,7 +276,7 @@ export function createUploader({ wid, eventId = '', via = '', onChange = () => {
       if (wantOriginal(it)) it.orig = 'wait';
       afterUpload(it);
       finish(it, 'done');
-    }, { gate, onRetry: () => { it.retrying = true; emit(); } });
+    }, { tries: 8, gate, onRetry: () => { it.retrying = true; emit(); } });
   }
 
   async function proxyUpload(it) {
@@ -306,7 +308,7 @@ export function createUploader({ wid, eventId = '', via = '', onChange = () => {
       await put(st.put, it.file, type);
       await api(`/photos/${it.id}/original/commit`, { method: 'POST', body: {} });
       s.bytes += it.file.size;
-    }, { gate });
+    }, { tries: 8, gate });
   }
 
   function stop(message) {
