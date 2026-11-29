@@ -1115,7 +1115,7 @@ body.lx-body{background:#1d2620;color:#fff;min-height:100vh}
 @media (prefers-reduced-motion:reduce){.lx-btn{transition:none}.lx-scroll span{animation:none}}
 /* About us: one seamless page over warm window light */
 body.ab-body{background:#2a1208}
-.ab-bg{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#2a1208 url(/about-bg.jpg) center top/max(100vw,170vh) auto no-repeat;animation:abFade 1.4s ease both}
+.ab-bg{position:fixed;inset:0;z-index:-1;pointer-events:none;background:#2a1208 url(/about-bg.jpg) center/cover no-repeat;animation:abFade 1.4s ease both}
 .ab-bg::after{content:'';position:absolute;inset:0;background:linear-gradient(100deg,rgba(26,10,3,.6) 0%,rgba(26,10,3,.34) 50%,rgba(26,10,3,.08) 85%),linear-gradient(180deg,rgba(20,8,2,.15) 0%,transparent 30%,rgba(20,8,2,.5) 100%)}
 @keyframes abFade{from{opacity:0;transform:scale(1.03)}to{opacity:1;transform:none}}
 .ab-page{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;padding:22px 34px 56px}
