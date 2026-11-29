@@ -11,6 +11,19 @@ const REVIEWS = [
   { i: 'KD', c: 'a5', n: 'Karan Desai', w: 'Studio, Ahmedabad', s: 5, q: 'Tasks, editing progress and client picks in one place. Our team finally stopped asking what’s pending.' },
 ];
 
+// The landing header (logo + top-right menu), also used by the About us page.
+export function landingTop(on, dash) {
+  const at = on === 'home' ? '' : '/';
+  const cur = (k) => (k === on ? ' class="on" aria-current="page"' : '');
+  return `<header class="lx-top">
+      <a class="lx-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
+      <nav class="lx-nav" aria-label="Menu">
+        <a href="/" data-link${cur('home')}>Home</a><a href="${at}#features">Features</a><a href="${at}#pricing">Pricing</a><a href="/find" data-link>Find photos</a><a class="lx-about${on === 'about' ? ' on' : ''}" href="/about" data-link${on === 'about' ? ' aria-current="page"' : ''}>About us</a>
+        ${dash ? `<a class="lx-cta" href="${dash}" data-link>Open dashboard</a>` : ''}
+      </nav>
+    </header>`;
+}
+
 // shared: opened from a shared gallery link without access yet: same page, one "Start Here" button → "Who are you?".
 export function landing(app, session, shared = false) {
   const u = session.user;
@@ -52,13 +65,7 @@ export function landing(app, session, shared = false) {
   app.innerHTML = `
   <div class="lx-bg" aria-hidden="true"></div>
   <section class="lx-hero">
-    <header class="lx-top">
-      <a class="lx-brand" href="/" data-link aria-label="piksnic home">${logoHtml()}</a>
-      <nav class="lx-nav" aria-label="Menu">
-        <a href="/" data-link class="on">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="/find" data-link>Find photos</a>
-        ${dash ? `<a class="lx-cta" href="${dash}" data-link>Open dashboard</a>` : ''}
-      </nav>
-    </header>
+    ${landingTop('home', dash)}
     <div class="lx-head">
       <p class="lx-eye"><i></i>The photo platform for everyone</p>
       <h1>Store, share and deliver<br>every photo, beautifully.</h1>
@@ -125,6 +132,7 @@ export function landing(app, session, shared = false) {
     <footer class="lx-foot">
       <span>© ${new Date().getFullYear()} <span class="pk-name">piksnic</span></span>
       <a href="/find" data-link>Guest? Find your photos</a>
+      <a href="/about" data-link>About us</a>
       <a href="/privacy" data-link>Privacy</a>
       <a href="/terms" data-link>Terms</a>
       <a href="mailto:support@piksnic.com">Contact</a>

@@ -111,6 +111,7 @@ export async function render() {
   if (path === '/login') return user ? go(homeFor(user), { replace: true }) : loginPage(app);
   if (path === '/forgot-password') return forgotPage(app);
   if (path === '/reset-password') return resetPage(app);
+  if (path === '/about') { const { aboutPage } = await import('./pages/about.js'); if (id !== renderId) return; return aboutPage(app, session); }
   if (path === '/privacy' || path === '/terms') { const { legalPage } = await import('./pages/legal.js'); if (id !== renderId) return; return legalPage(app, path.slice(1)); }
   if (path === '/signup') {
     const params = new URLSearchParams(location.search);
