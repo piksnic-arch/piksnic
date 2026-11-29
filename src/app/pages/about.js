@@ -41,7 +41,7 @@ export function aboutPage(app, session) {
   <div class="ab-page">
     ${landingTop('about', dash)}
     <main class="ab-copy">
-      <p class="lx-eye ab-in"><i></i>About us</p>
+      <h2 class="ab-title ab-in">About us</h2>
       <h1 class="ab-in">Built by photographers.<br>Designed for photographers.</h1>
       <p class="ab-in">With years of hands-on experience in photography, working with leading brands and managing creative projects, we understand the ground reality of running a photography business.</p>
       <p class="ab-in">Photography is more than capturing beautiful moments. It’s about managing clients, organising thousands of photos, marketing your work, building a brand and delivering a professional experience.</p>
