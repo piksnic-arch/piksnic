@@ -24,31 +24,33 @@ test('Event Cloud packs match the offer and reservations store server prices', a
     method, headers: { origin: 'https://piksnic.test', 'content-type': 'application/json', 'cf-connecting-ip': ip, cookie }, ...(data ? { body: JSON.stringify(data) } : {}) }), env);
 
   // The offer: 3 paid months + 1 free, three one-time packs.
-  assert.deepEqual(EVENT_CLOUD.packs.map((p) => [p.photos, p.price]), [[10000, 1999], [15000, 2500], [25000, 5000]]);
+  assert.deepEqual(EVENT_CLOUD.packs.map((p) => [p.photos, p.price]), [[6000, 2499], [8000, 2999], [15000, 4999]]);
   const list = await (await call('/event-cloud')).json();
   assert.equal(list.paid_months, 3); assert.equal(list.bonus_months, 1); assert.equal(list.payments, 'pending'); assert.equal(list.packs.length, 3);
 
   // Bad input is refused.
   assert.equal((await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'nope', name: 'A', contact: 'a@b.in' } })).status, 400);
-  assert.equal((await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'ec10', name: '', contact: '' } })).status, 400);
-  assert.equal((await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'ec10', name: 'A', contact: 'a@b.in', event_date: '12/12/2026' } })).status, 400);
+  // Retired launch packs are no longer sold.
+  for (const old of ['ec10', 'ec25']) assert.equal((await call('/event-cloud/reserve', { method: 'POST', data: { pack: old, name: 'A', contact: 'a@b.in' } })).status, 400);
+  assert.equal((await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'ec6', name: '', contact: '' } })).status, 400);
+  assert.equal((await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'ec6', name: 'A', contact: 'a@b.in', event_date: '12/12/2026' } })).status, 400);
 
   // A visitor reserves; a price sent by the browser is ignored.
-  const r = await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'ec15', name: 'Asha', contact: 'asha@test.in', studio: 'Asha Films', event_date: '2026-12-20', price: 1 } });
+  const r = await call('/event-cloud/reserve', { method: 'POST', data: { pack: 'ec8', name: 'Asha', contact: 'asha@test.in', studio: 'Asha Films', event_date: '2026-12-20', price: 1 } });
   assert.equal(r.status, 200);
   const out = await r.json();
-  assert.equal(out.status, 'awaiting_payment'); assert.equal(out.price, 2500); assert.equal(out.months, 4);
+  assert.equal(out.status, 'awaiting_payment'); assert.equal(out.price, 2999); assert.equal(out.months, 4);
   const row = DB.raw.prepare('SELECT * FROM event_cloud_requests WHERE id = ?').get(out.id);
-  assert.equal(row.price, 2500); assert.equal(row.photos, 15000); assert.equal(row.months, 3); assert.equal(row.bonus_months, 1); assert.equal(row.user_id, null);
+  assert.equal(row.price, 2999); assert.equal(row.photos, 8000); assert.equal(row.months, 3); assert.equal(row.bonus_months, 1); assert.equal(row.user_id, null);
 
   // A signed-in photographer's reservation is linked to their account.
-  const s = await (await call('/event-cloud/reserve', { method: 'POST', cookie: 'sid=tok1', data: { pack: 'ec25', name: 'Photo', contact: 'p@test.in' } })).json();
+  const s = await (await call('/event-cloud/reserve', { method: 'POST', cookie: 'sid=tok1', data: { pack: 'ec15', name: 'Photo', contact: 'p@test.in' } })).json();
   assert.equal(DB.raw.prepare('SELECT user_id, price FROM event_cloud_requests WHERE id = ?').get(s.id).user_id, 1);
 
   // Requests from another site are refused, and one network is rate limited.
-  const foreign = await worker.fetch(new Request('https://piksnic.test/api/event-cloud/reserve', { method: 'POST', headers: { origin: 'https://evil.test', 'content-type': 'application/json' }, body: JSON.stringify({ pack: 'ec10', name: 'x', contact: 'y' }) }), env);
+  const foreign = await worker.fetch(new Request('https://piksnic.test/api/event-cloud/reserve', { method: 'POST', headers: { origin: 'https://evil.test', 'content-type': 'application/json' }, body: JSON.stringify({ pack: 'ec6', name: 'x', contact: 'y' }) }), env);
   assert.equal(foreign.status, 403);
   let last;
-  for (let i = 0; i < 12; i++) last = await call('/event-cloud/reserve', { method: 'POST', ip: '7.7.7.7', data: { pack: 'ec10', name: 'Spam', contact: 's@s.in' } });
+  for (let i = 0; i < 12; i++) last = await call('/event-cloud/reserve', { method: 'POST', ip: '7.7.7.7', data: { pack: 'ec6', name: 'Spam', contact: 's@s.in' } });
   assert.equal(last.status, 429);
 });

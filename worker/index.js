@@ -4,6 +4,7 @@ import { detectMedia, rawPhoto, unsupportedMedia } from '../src/app/import-types
 import { fetchImportSource } from './imports.js';
 import { packageInfo, packageRoute } from './packages.js';
 import { eventCloudRoute } from './event-cloud.js';
+import { liveRoute, liveLog } from './live.js';
 import { videoRoute, videosFor, quotaBytes, projectBytes, mediaBytes } from './videos.js';
 import { clientIp, rateLimit, clearLimit, mailOn, sendEmail, emailLayout, siteOrigin, trashPhotos, trashProject, restorePhotos, listTrash, maintenance, backupStatus } from './launch.js';
 // Keep the Worker self-contained: the publishing target uploads one ES module.
@@ -243,9 +244,9 @@ const PLANS = {
 };
 // Plan features (the pricing cards in src/app/plans.js). Locks only apply when the site's Environment has
 // PLAN_FEATURES=1: switch it on together with payments. Off, every account keeps every feature.
-const FEATURE_PLAN = { selection: 'starter', downloads: 'starter', watermark: 'pro', themes: 'pro', calendar: 'pro', team: 'studio', access: 'studio' };
+const FEATURE_PLAN = { selection: 'starter', downloads: 'starter', watermark: 'pro', themes: 'pro', calendar: 'pro', live: 'pro', team: 'studio', access: 'studio' };
 const FEATURE_NAME = { selection: 'Client photo selection', downloads: 'Download permissions', watermark: 'Watermarks', themes: 'Custom gallery themes',
-  calendar: 'The calendar', team: 'Team management', access: 'Sections, use limits and expiry on access keys' };
+  calendar: 'The calendar', live: 'Live Camera Upload', team: 'Team management', access: 'Sections, use limits and expiry on access keys' };
 const PLAN_RANK = { free: 0, starter: 1, pro: 2, studio: 3, enterprise: 4 };
 const PLAN_LABEL = { starter: 'Starter', pro: 'Pro', studio: 'Studio' };
 async function needFeature(env, studioId, feature) {
@@ -1319,6 +1320,8 @@ async function deleteWedding(env, user, id) {
   await trashPhotos(env, (await db.prepare('SELECT id FROM photos WHERE wedding_id = ?').bind(id).all()).results.map((r) => r.id));
   await db.batch([
     db.prepare('DELETE FROM gallery_videos WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM live_sources WHERE wedding_id = ?').bind(id),
+    db.prepare('DELETE FROM live_uploads WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM photo_blobs WHERE photo_id IN (SELECT id FROM photos WHERE wedding_id = ?)').bind(id),
     db.prepare('UPDATE calendar_items SET wedding_id = NULL WHERE wedding_id = ?').bind(id),
     db.prepare('DELETE FROM faces WHERE wedding_id = ?').bind(id),
@@ -1491,8 +1494,9 @@ function jpegDimensions(buffer) {
   }
   throw new HttpError(400, 'Please upload a valid JPEG photo.');
 }
-async function uploadPhoto(req, env, user, wid, original = false) {
-  const w = await ownWedding(env, user, wid);
+// live: { w, eventId, via: 'ftp', sourceId } for photos forwarded by the camera relay (see worker/live.js).
+async function uploadPhoto(req, env, user, wid, original = false, live = null) {
+  const w = live ? live.w : await ownWedding(env, user, wid);
   const pack = await packageInfo(env, wid);
   if (pack) {
     need(pack.active, 403, 'Confirm the one-time package payment before uploading.');
@@ -1505,7 +1509,22 @@ async function uploadPhoto(req, env, user, wid, original = false) {
   need(Number(req.headers.get('content-length') || 0) <= maxBytes + origMax + 450_000, 413, 'Photo is too large for the configured storage');
   let form;
   try { form = await req.formData(); } catch { throw new HttpError(400, 'Please upload a photo using the upload form.'); }
-  form.delete('_import_path');
+  form.delete('_import_path'); form.delete('_content_hash'); form.delete('_faces_pending');
+  // Live uploads (camera relay or desktop folder sync) skip files this project already has.
+  const via = live ? live.via : (!original && form.get('live') === 'folder' ? 'folder' : '');
+  const contentHash = via && /^[a-f0-9]{64}$/.test(String(form.get('content_hash') || '')) ? String(form.get('content_hash')) : '';
+  form.delete('live'); form.delete('content_hash');
+  if (live) form.set('event_id', String(live.eventId || ''));
+  if (via === 'folder') await needFeature(env, w.studio_id, 'live');
+  if (contentHash) {
+    const dup = await env.DB.prepare('SELECT id FROM photos WHERE wedding_id = ? AND content_hash = ?').bind(wid, contentHash).first();
+    if (dup) {
+      await liveLog(env, { weddingId: wid, sourceId: live?.sourceId || null, via, filename: str(form.get('filename'), 255), status: 'duplicate', photoId: dup.id });
+      return json({ id: dup.id, duplicate: true });
+    }
+    form.set('_content_hash', contentHash);
+  }
+  if (via && form.get('faces_failed') === '1') form.set('_faces_pending', '1');
   const full = form.get('full'), thumb = form.get('thumb');
   need(full && thumb && typeof full.arrayBuffer === 'function' && typeof thumb.arrayBuffer === 'function', 400, 'Missing photo');
   need(full.size <= maxBytes && thumb.size <= 400_000, 413, 'Photo is too large for the configured storage');
@@ -1543,6 +1562,11 @@ async function uploadPhoto(req, env, user, wid, original = false) {
   try {
     const result = await savePhoto(env, w, wid, form, fullBuf, thumbBuf, hold.slot, hold.stored);
     saved = true;
+    if (via) {
+      const out = await result.clone().json();
+      await liveLog(env, { weddingId: wid, sourceId: live?.sourceId || null, via, filename: str(form.get('filename'), 255), status: 'uploaded', photoId: out.id, faces: out.faces })
+        .catch((e) => console.error('live log', e));
+    }
     return result;
   } finally { await releaseMedia(env, hold, saved); }
 }
@@ -1624,6 +1648,8 @@ async function savePhoto(env, w, wid, form, fullBuf, thumbBuf, slot, storedLimit
     ...faces.map((d) => env.DB.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(p.id, wid, d.buffer)),
   ];
   if (origBytes) rows.push(env.DB.prepare('UPDATE photos SET original_bytes = ? WHERE id = ?').bind(origBytes, p.id));
+  if (form.get('_content_hash') || form.get('_faces_pending') === '1') rows.push(env.DB.prepare('UPDATE photos SET content_hash = ?, faces_pending = ? WHERE id = ?')
+    .bind(String(form.get('_content_hash') || ''), form.get('_faces_pending') === '1' ? 1 : 0, p.id));
   if (rows.length) await env.DB.batch(rows);
   if (!w.cover_photo_id) await env.DB.prepare('UPDATE weddings SET cover_photo_id = ? WHERE id = ?').bind(p.id, wid).run();
   return json({ id: p.id, faces: faces.length }, 201);
@@ -1650,7 +1676,7 @@ async function indexPhotoFaces(req, env, user, id) {
     env.DB.prepare('DELETE FROM faces WHERE photo_id = ?').bind(id),
     env.DB.prepare('DELETE FROM guest_matches WHERE photo_id = ?').bind(id),
     ...faces.map(d => env.DB.prepare('INSERT INTO faces (photo_id, wedding_id, descriptor) VALUES (?, ?, ?)').bind(id, p.wedding_id, d.buffer)),
-    env.DB.prepare('UPDATE photos SET face_count = ? WHERE id = ?').bind(faces.length, id),
+    env.DB.prepare('UPDATE photos SET face_count = ?, faces_pending = 0 WHERE id = ?').bind(faces.length, id),
   ]);
   return json({ ok: true, faces: faces.length });
 }
@@ -2043,7 +2069,9 @@ async function layoutRoute(req, env, user, key, m) {
 async function api(req, env, url, ctx) {
   const p = url.pathname.replace(/^\/api/, '');
   const m = req.method;
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(m)) requireAuthOrigin(req, false);
+  // The camera relay has no browser origin or cookies; it signs every request with a camera login instead.
+  const relay = p.startsWith('/live/relay/');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(m) && !relay) requireAuthOrigin(req, false);
   const user = await currentUser(req, env);
   // Every viewer signs in. Old browser-only visitor cookies never authorize another account.
   const viewer = user;
@@ -2080,6 +2108,9 @@ async function api(req, env, url, ctx) {
     if (m === 'POST') return acceptInvite(req, env, r[1]);
   }
 
+  const liveResponse = await liveRoute(req, env, relay ? null : user, p, { need, json, body, str, int, HttpError, rateLimit, ownWedding, requirePhotographer, needFeature, uploadPhoto });
+  if (liveResponse) return liveResponse;
+  if (relay) return fail(404, 'Not found');
   const videoResponse = await videoRoute(req, env, user, url, p, { need, json, ownWedding, accessFor, eventOk, packageInfo, body, s3On, s3, reserve: reserveMedia, release: releaseMedia, randomHex });
   if (videoResponse) return videoResponse;
   const packageResponse = await packageRoute(req, env, user, p, { need, json, ownWedding, accessFor, body });

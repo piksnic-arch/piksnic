@@ -6,9 +6,9 @@ export const EVENT_CLOUD = {
   paidMonths: 3,
   bonusMonths: 1,
   packs: [
-    { id: 'ec10', photos: 10000, price: 1999 },
-    { id: 'ec15', photos: 15000, price: 2500 },
-    { id: 'ec25', photos: 25000, price: 5000 },
+    { id: 'ec6', photos: 6000, price: 2499 },
+    { id: 'ec8', photos: 8000, price: 2999 },
+    { id: 'ec15', photos: 15000, price: 4999 },
   ],
   features: [
     'One-time payment with no auto-renewal',

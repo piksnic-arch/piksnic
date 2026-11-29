@@ -1,6 +1,7 @@
 // Public pages: the landing page, and "Find your wedding photos" for guests.
 import { api, toast, logoHtml, modal } from '../ui.js';
 import { FREE, PAID, ENTERPRISE } from '../plans.js';
+import { EVENT_CLOUD } from '../event-cloud.js';
 
 // Sample testimonials (placeholders until real customer quotes are in)
 const REVIEWS = [
@@ -126,7 +127,7 @@ export function landing(app, session, shared = false) {
       <h2 id="ec-promo-h">One Gallery for Everyone.</h2>
       <p class="ec-promo-sub">Let photographers and guests upload, share and find their photos with AI facial recognition.</p>
       <p class="ec-promo-pay">Pay once. No subscription.</p>
-      <p class="ec-promo-from">Starting at <b>₹1,999</b> · 10,000 photos</p>
+      <p class="ec-promo-from">Starting at <b>₹${inr(EVENT_CLOUD.packs[0].price)}</b> · ${inr(EVENT_CLOUD.packs[0].photos)} photos</p>
       <p class="ec-offer">Launch offer: 3 months + <b>1 month free</b></p>
       <a class="lx-btn light" href="/event-cloud" data-link>Explore Event Cloud</a>
     </section>
