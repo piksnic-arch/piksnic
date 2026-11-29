@@ -701,7 +701,8 @@ async function weddingsView(view) {
 }
 
 // ---------- One project ----------
-const TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['videos', 'Videos'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['guests', 'Guests']];
+const TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['videos', 'Videos'], ['live', 'Live'], ['gallery', 'Gallery'], ['tasks', 'Tasks'], ['guests', 'Guests']];
+const liveTab = async (el, d) => (await import('./live-upload.js')).liveTab(el, d);
 
 async function weddingView(view, id, tab) {
   const d = await api('/weddings/' + id);
@@ -717,7 +718,7 @@ async function weddingView(view, id, tab) {
   view.querySelector('[data-edit]').onclick = () => editWedding(w);
   view.querySelector('.status-sel').onchange = async (e) => { await api('/weddings/' + id, { method: 'PATCH', body: { status: e.target.value } }); toast('Status updated'); };
   const el = view.querySelector('#tab');
-  const fn = { overview: overviewTab, photos: photosTab, videos: videoTab, gallery: galleryTab, tasks: tasksTab, guests: guestsTab }[tab] || overviewTab;
+  const fn = { overview: overviewTab, photos: photosTab, videos: videoTab, live: liveTab, gallery: galleryTab, tasks: tasksTab, guests: guestsTab }[tab] || overviewTab;
   await fn(el, d);
 }
 

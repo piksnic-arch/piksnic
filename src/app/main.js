@@ -112,6 +112,7 @@ export async function render() {
   if (path === '/forgot-password') return forgotPage(app);
   if (path === '/reset-password') return resetPage(app);
   if (path === '/event-cloud') { const { eventCloudPage } = await import('./pages/event-cloud.js'); if (id !== renderId) return; return eventCloudPage(app, session); }
+  if (path === '/live-upload') { const { liveGuidePage } = await import('./pages/live-guide.js'); if (id !== renderId) return; return liveGuidePage(app, session); }
   if (path === '/about') { const { aboutPage } = await import('./pages/about.js'); if (id !== renderId) return; return aboutPage(app, session); }
   if (path === '/privacy' || path === '/terms') { const { legalPage } = await import('./pages/legal.js'); if (id !== renderId) return; return legalPage(app, path.slice(1)); }
   if (path === '/signup') {

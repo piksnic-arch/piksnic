@@ -1499,3 +1499,94 @@ body.glass .dash-main.enter>.pad,body.glass .couple>.pad{animation:cardin var(--
   ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
   *,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}
 }
+
+/* Live Camera Upload: project Live tab */
+.live-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.live-cards .card h3 .badge{margin-left:6px;font-weight:500}
+.live-kv{display:grid;grid-template-columns:auto 1fr auto;gap:6px 12px;align-items:center;font-size:13px;margin:10px 0}
+.live-kv>span{color:var(--mute)}
+.live-kv code,.live-kv b{font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:500;letter-spacing:.04em;word-break:break-all}
+.live-src{border-top:1px solid var(--line);padding:12px 0}
+.live-src.off{opacity:.6}
+.live-src-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.live-src .row-btns{margin-top:4px}
+.live-sources{margin-bottom:12px}
+.live-sync select{margin:0 0 10px 6px}
+.live-on{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.live-on i{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(47,107,69,.5);animation:livePulse 1.8s infinite}
+@keyframes livePulse{70%{box-shadow:0 0 0 8px rgba(47,107,69,0)}100%{box-shadow:0 0 0 0 rgba(47,107,69,0)}}
+.live-list{display:flex;flex-direction:column}
+.live-item{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.live-item:first-child{border-top:0}
+.live-item img,.live-ph{width:48px;height:48px;border-radius:8px;object-fit:cover;background:var(--sand);flex:none}
+.live-item .grow{flex:1;min-width:0;display:flex;flex-direction:column}
+.live-item .grow b{font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-item .grow small{color:var(--mute);font-size:12px}
+.live-item.failed .grow small,.live-item.skipped .grow small{color:var(--warn)}
+.live-brands{margin:6px 0 10px}
+.live-steps{padding-left:20px;font-size:14px;line-height:1.6;margin-bottom:12px}
+.live-compat summary{cursor:pointer;font-size:14px;margin-bottom:8px}
+.live-compat p{font-size:13px;line-height:1.55}
+.live-tips{padding-left:18px;line-height:1.6;margin-top:10px}
+@media (max-width:800px){.live-cards{grid-template-columns:1fr}}
+
+/* Live Camera Upload: public guide (/live-upload) */
+.lv-page{max-width:1180px;margin:0 auto;padding:22px 34px 56px}
+.lv-hero{max-width:760px;margin:12vh auto 70px;text-align:center}
+.lv-hero h1{font-family:'Inter Tight',system-ui,sans-serif;font-weight:400;font-size:clamp(40px,5.4vw,72px);letter-spacing:-.035em;line-height:1.04;margin:14px 0 22px}
+.lv-lead{font-size:19px;line-height:1.65;color:rgba(255,255,255,.85);margin-bottom:30px}
+.lv-grid,.lv-setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.lv-card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:20px 22px}
+.lv-card h3{font-size:17px;font-weight:500;margin-bottom:8px}
+.lv-card h3 small{font-size:11px;letter-spacing:.06em;color:rgba(255,255,255,.55);margin-left:6px;font-family:'IBM Plex Mono',monospace}
+.lv-card p,.lv-card li{font-size:14.5px;line-height:1.6;color:rgba(255,255,255,.82)}
+.lv-card ol{padding-left:20px}
+.lv-muted{color:rgba(255,255,255,.55)!important;font-size:13px!important;margin-top:8px}
+.lv-sec{margin-top:80px}
+.lv-sec h2{font-family:'Inter Tight',system-ui,sans-serif;font-weight:400;font-size:clamp(28px,3.4vw,44px);letter-spacing:-.03em;margin-bottom:10px}
+.lv-sub{color:rgba(255,255,255,.72);font-size:15.5px;line-height:1.6;margin:0 0 20px;max-width:780px}
+.lv-sec .lv-sub:last-child{margin-top:20px}
+.lv-tips{margin:22px 0;padding-left:20px;line-height:1.75;color:rgba(255,255,255,.8);font-size:14.5px}
+.lx-feat a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+@media (max-width:700px){.lv-page{padding:16px 20px 48px}.lv-hero{margin:56px auto 50px}}
+
+/* ---------- Pop-ups: one dark, minimal design on every page, over a blurred page ---------- */
+:root dialog.modal{width:min(480px,calc(100vw - 32px));border:1px solid rgba(255,255,255,.12);border-radius:20px;color:#fff;
+  background:linear-gradient(180deg,rgba(30,34,32,.92),rgba(16,18,17,.94));backdrop-filter:blur(28px) saturate(1.2);-webkit-backdrop-filter:blur(28px) saturate(1.2);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 40px 100px -20px rgba(0,0,0,.75);color-scheme:dark;font-family:'Inter Tight',system-ui,sans-serif}
+:root dialog.modal.wide{width:min(680px,calc(100vw - 32px))}
+:root dialog.modal::backdrop{background:rgba(6,8,7,.5);backdrop-filter:blur(14px) saturate(.9);-webkit-backdrop-filter:blur(14px) saturate(.9)}
+:root dialog.modal header{padding:24px 26px 4px}
+:root dialog.modal h3{font-family:'Inter Tight',system-ui,sans-serif;font-weight:400;font-size:22px;letter-spacing:-.02em;color:#fff}
+:root dialog.modal .x{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font-size:20px;color:rgba(255,255,255,.6);background:rgba(255,255,255,.06);transition:background var(--t) var(--ease),color var(--t) var(--ease)}
+:root dialog.modal .x:hover{background:rgba(255,255,255,.14);color:#fff}
+:root dialog.modal .modal-body{padding:14px 26px 4px;scrollbar-color:rgba(255,255,255,.2) transparent}
+:root dialog.modal .muted,:root dialog.modal .small.muted{color:rgba(255,255,255,.6)}
+:root dialog.modal p.small{line-height:1.6;margin-bottom:16px}
+:root dialog.modal .lead{color:rgba(255,255,255,.85)}
+:root dialog.modal .field span{font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.55)}
+:root dialog.modal .field input,:root dialog.modal .field select,:root dialog.modal .field textarea,:root dialog.modal select,:root dialog.modal input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),:root dialog.modal textarea{
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);border-radius:12px;color:#fff;font:inherit;font-size:15px}
+:root dialog.modal .field input,:root dialog.modal .field select,:root dialog.modal .field textarea{padding:11px 14px}
+:root dialog.modal input::placeholder,:root dialog.modal textarea::placeholder{color:rgba(255,255,255,.35)}
+:root dialog.modal input:focus,:root dialog.modal select:focus,:root dialog.modal textarea:focus{border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.08);box-shadow:0 0 0 3px rgba(255,255,255,.06)}
+:root dialog.modal select option{background:#1a1d1b;color:#fff}
+:root dialog.modal footer{padding:14px 26px 24px}
+:root dialog.modal .btn{height:40px;padding:0 18px;border-radius:999px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase}
+:root dialog.modal .btn.dark{background:#fff;color:#141414;border:0}
+:root dialog.modal .btn.dark:hover{background:rgba(255,255,255,.86)}
+:root dialog.modal .btn.ghost{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.24)}
+:root dialog.modal .btn.ghost:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.4)}
+:root dialog.modal .btn.danger{background:transparent;color:#ff9c86;border:1px solid rgba(255,156,134,.4)}
+:root dialog.modal .form-error{color:#ff9c86}
+:root dialog.modal a:not(.btn){color:#fff}
+/* Smooth open/close: the card rises and settles, the page behind blurs in. */
+:root dialog.modal[open]{animation:pop-in 320ms cubic-bezier(.2,.9,.25,1)}
+:root dialog.modal[open]::backdrop{animation:pop-fade 320ms ease}
+:root dialog.modal.closing{animation:pop-out 180ms ease forwards}
+:root dialog.modal.closing::backdrop{animation:pop-fade 180ms ease reverse forwards}
+@keyframes pop-in{from{opacity:0;transform:translateY(14px) scale(.97)}}
+@keyframes pop-out{to{opacity:0;transform:translateY(8px) scale(.98)}}
+@keyframes pop-fade{from{opacity:0;backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0)}}
+@media (max-width:640px){:root dialog.modal{border-radius:18px}:root dialog.modal header{padding:20px 20px 2px}:root dialog.modal .modal-body{padding:12px 20px 2px}:root dialog.modal footer{padding:12px 20px 20px}}
+@media (prefers-reduced-motion:reduce){:root dialog.modal[open],:root dialog.modal[open]::backdrop,:root dialog.modal.closing,:root dialog.modal.closing::backdrop{animation:none}}

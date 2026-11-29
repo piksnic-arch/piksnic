@@ -67,12 +67,12 @@ export function modal({ title, html, onSubmit, submitLabel = 'Save', wide = fals
     ${onSubmit ? `<footer><p class="form-error" role="alert"></p><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn dark" type="submit">${esc(submitLabel)}</button></footer>` : ''}
   </form>`;
   document.body.append(d);
-  // Fade out (150 ms, see dialog.modal.closing in app.css), then remove; instant when motion is reduced.
+  // Fade out (180 ms, see dialog.modal.closing in app.css), then remove; instant when motion is reduced.
   const close = () => {
     if (d.classList.contains('closing')) return;
     if (!d.open || matchMedia('(prefers-reduced-motion: reduce)').matches) { d.close(); d.remove(); return; }
     d.classList.add('closing'); d.style.pointerEvents = 'none';
-    setTimeout(() => { d.close(); d.remove(); }, 150);
+    setTimeout(() => { d.close(); d.remove(); }, 180);
   };
   d.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === d) close(); });
   d.addEventListener('cancel', (e) => { e.preventDefault(); close(); });

@@ -19,7 +19,7 @@ export const PAID = [
     id: 'pro', name: 'Pro', desc: 'For growing photographers', cta: 'Get Pro', popular: true,
     monthly: { price: 799, stored: 30000, uploads: 60000 }, yearly: { price: 4699, stored: 50000, uploads: 100000 },
     features: [
-      ['Everything in Starter'], ['Client favourites and selections dashboard'], ['Custom branding and watermarks'],
+      ['Everything in Starter'], ['<a href="/live-upload" data-link>Live Camera Upload</a>: camera FTP/FTPS and folder sync'], ['Client favourites and selections dashboard'], ['Custom branding and watermarks'],
       ['Custom gallery themes'], ['Photographer calendar and bookings'], ['Client management'], ['Gallery download controls'],
     ],
   },
@@ -27,7 +27,7 @@ export const PAID = [
     id: 'studio', name: 'Studio', desc: 'For professional studios', cta: 'Get Studio',
     monthly: { price: 1599, stored: 60000, uploads: 120000 }, yearly: { price: 6999, stored: 100000, uploads: 200000 },
     features: [
-      ['Everything in Pro'], ['Team and editor management'], ['Shoot and client management'],
+      ['Everything in Pro'], ['<a href="/live-upload" data-link>Live Camera Upload</a> included'], ['Team and editor management'], ['Shoot and client management'],
       ['Project and delivery tracking'], ['Business branding'], ['Advanced download access controls'],
     ],
   },
