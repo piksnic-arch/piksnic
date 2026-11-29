@@ -49,7 +49,7 @@ export function aboutPage(app, session) {
       <p class="ab-in">Our vision is to bring photography, technology, business management and branding together through one clean, intuitive platform that helps photographers work smarter, present their work professionally and grow their businesses.</p>
       <p class="ab-in">We want photographers to focus on their creativity while <span class="pk-name">piksnic</span> simplifies everything behind the scenes.</p>
       <p class="ab-in ab-close"><b>Because great photography deserves an equally great experience.</b></p>
-      <div class="lx-btns ab-in"><a class="lx-btn light" href="${dash || '/signup'}" data-link>${dash ? 'Open dashboard' : 'Start for free'}</a></div>
+      ${dash ? '' : '<div class="lx-btns ab-in"><a class="lx-btn light" href="/signup" data-link>Start for free</a></div>'}
     </main>
     <section class="ab-brands" aria-labelledby="ab-brands-h">
       <h2 id="ab-brands-h" class="ab-in">100+ Brands We’ve Worked With</h2>
