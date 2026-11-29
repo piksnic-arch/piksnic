@@ -4,13 +4,15 @@ import { landingTop } from './landing.js';
 // Brands shown under "100+ Brands We've Worked With": genuine collaborations only (confirmed by the owner, 29 Nov 2026).
 // Logo files in public/brands/. Kind: m = one-colour logo drawn in white, c = logo in its own colours, a = app icon (own colours, larger).
 const BRANDS = [
-  ['canon.svg', 'Canon', 'c'], ['nikon.svg', 'Nikon', 'm'], ['photoshop.svg', 'Photoshop', 'a'], ['sony.svg', 'Sony', 'm'], ['fujifilm.svg', 'Fujifilm', 'm'],
-  ['lightroom.svg', 'Lightroom', 'a'], ['dji.svg', 'DJI', 'm'], ['leica.svg', 'Leica', 'm'], ['premierepro.svg', 'Premiere Pro', 'a'],
-  ['panasonic.svg', 'Panasonic Lumix', 'm'], ['sigma.svg', 'Sigma', 'm'], ['davinciresolve.svg', 'DaVinci Resolve', 'm'], ['tamron.svg', 'Tamron', 'c'],
-  ['finalcutpro.png', 'Final Cut Pro', 'a'], ['godox.svg', 'Godox', 'm'], ['hasselblad.svg', 'Hasselblad', 'm'], ['captureone.png', 'Capture One', 'a'],
-  ['profoto.svg', 'Profoto', 'm'], ['red.svg', 'RED', 'm'], ['aftershoot.png', 'Aftershoot', 'c'], ['blackmagicdesign.svg', 'Blackmagic Design', 'm'],
-  ['pixieset.svg', 'Pixieset', 'm'], ['porsche.svg', 'Porsche', 'm'], ['honda.svg', 'Honda', 'm'],
+  ['canon.svg', 'Canon', 'c'], ['nikon.svg', 'Nikon', 'c'], ['photoshop.svg', 'Photoshop', 'a'], ['sony.svg', 'Sony', 'm'], ['fujifilm.svg', 'Fujifilm', 'c'],
+  ['lightroom.svg', 'Lightroom', 'a'], ['dji.svg', 'DJI', 'm'], ['leica.svg', 'Leica', 'c'], ['premierepro.svg', 'Premiere Pro', 'a'],
+  ['panasonic.svg', 'Panasonic Lumix', 'c'], ['sigma.svg', 'Sigma', 'm'], ['davinciresolve.svg', 'DaVinci Resolve', 'a'], ['tamron.svg', 'Tamron', 'c'],
+  ['finalcutpro.png', 'Final Cut Pro', 'a'], ['godox.svg', 'Godox', 'c'], ['hasselblad.svg', 'Hasselblad', 'm'], ['captureone.png', 'Capture One', 'a'],
+  ['profoto.svg', 'Profoto', 'm'], ['red.png', 'RED', 'c'], ['aftershoot.png', 'Aftershoot', 'c'], ['blackmagicdesign.svg', 'Blackmagic Design', 'c'],
+  ['pixieset.svg', 'Pixieset', 'm'], ['porsche.png', 'Porsche', 'c'], ['honda.svg', 'Honda', 'c'],
 ];
+// Official logos in their own colours (c, a). Brands whose official logo is one colour (Sony, DJI, Sigma,
+// Hasselblad, Profoto, Pixieset) use their official white version on the dark tiles (m).
 // Column drop, in half tiles, giving the staggered skyline.
 const DROP = [1, 2, 1, 0, 1, 2, 1, 2, 1, 0, 1, 2];
 
