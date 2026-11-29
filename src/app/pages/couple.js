@@ -4,6 +4,7 @@ import { api, esc, rupees, fmtDate, fmtRange, fmtTime, daysFromToday, toast, con
 import { go, logout, session } from '../main.js';
 import { gridHtml, lightbox, downloadAll } from '../gallery.js';
 import { frameHtml, wireFrame } from '../frame.js';
+import { wmFrom, wmDownloads } from '../watermark.js';
 import { clientWaiting } from './onboarding.js';
 
 const TABS = [['', 'Overview'], ['photos', 'Photos'], ['payments', 'Payments']];
@@ -92,6 +93,8 @@ async function homeTab(el, d) {
 }
 
 function photosTab(el, d) {
+  const wm = wmFrom(d);
+  let offWm = () => {};
   const w = d.wedding;
   const locked = !!w.picks_submitted_at;
   const evName = Object.fromEntries(d.events.map((e) => [e.id, e.name]));
@@ -132,6 +135,7 @@ function photosTab(el, d) {
       const lb = lightbox(ps, +img.dataset.open, photoSrc, (p) => `
         <button class="btn sm ${p.picked ? 'dark' : 'ghost light'}" data-lbheart>${p.picked ? '♥ Favourite' : '♡ Add to favourites'}</button>
         <a class="btn sm ghost light" href="/api/photos/${p.id}/full?download=1" download>Download</a>`);
+      offWm(); offWm = wmDownloads(document.querySelector('dialog.lightbox'), wm); // downloads save the watermarked photo
       document.querySelector('dialog.lightbox').addEventListener('click', async (e) => {
         if (!e.target.closest('[data-lbheart]')) return;
         await toggle(lb.current()); lb.redraw(); draw();
@@ -146,7 +150,7 @@ function photosTab(el, d) {
   });
   el.querySelector('[data-dlall]')?.addEventListener('click', (e) => {
     const btn = e.target;
-    downloadAll(d.photos.map((p) => `/api/photos/${p.id}/full?download=1`), (n, t) => { btn.textContent = n < t ? `Downloading ${n}/${t}` : 'Download all'; });
+    downloadAll(d.photos.map((p) => `/api/photos/${p.id}/full?download=1`), (n, t) => { btn.textContent = n < t ? `Downloading ${n}/${t}` : 'Download all'; }, 'photos', wm);
   });
   draw();
 }

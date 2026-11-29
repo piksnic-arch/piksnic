@@ -1702,7 +1702,7 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   // Only a logged-in person with live access gets the file; the address alone is never enough.
   need(user, 401, 'Please log in');
   const p = await env.DB.prepare(
-    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, p.original_mime, p.original_bytes, p.filename, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download,
+    `SELECT p.id, p.wedding_id, p.event_id, p.blob_key, p.original_mime, p.original_bytes, p.filename, w.studio_id, w.gallery_on, w.gallery_download, w.cover_photo_id, s.guest_download, w.wm_on, s.watermark_v,
        EXISTS(SELECT 1 FROM users u WHERE u.studio_id = w.studio_id AND u.email LIKE '%@demo.local') AS demo
      FROM photos p JOIN weddings w ON w.id = p.wedding_id JOIN studios s ON s.id = w.studio_id WHERE p.id = ?`
   ).bind(id).first();
@@ -1721,7 +1721,9 @@ async function servePhoto(req, env, user, id, kind, url, ctx) {
   if (dl) need(canDl, 403, 'Downloads are turned off for this gallery');
   // Viewing is not permission to retrieve the clean original when downloads are disabled.
   // Downloads get the untouched original when the upload kept one.
-  if (dl && p.original_bytes && p.blob_key && s3On(env)) {
+  // While a watermark is on, only the studio gets the clean original; everyone else gets the display copy, stamped in their browser.
+  const wmLocked = !a.owner && !!(p.wm_on && p.watermark_v);
+  if (dl && !wmLocked && p.original_bytes && p.blob_key && s3On(env)) {
     const r = await s3(env, 'GET', `${p.blob_key}-orig`);
     if (r.ok) return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=300', vary: 'cookie', 'x-content-type-options': 'nosniff',
       'content-disposition': `attachment; filename="photo-${id}"; filename*=UTF-8''${encodeURIComponent(p.filename.toWellFormed()).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))}` } });
@@ -1836,13 +1838,13 @@ async function clientHome(env, user) {
     return json({ wedding: null, profile: profile || null, access: links.map((l) => ({ dest: linkDest(l) })) });
   }
   const w = await clientWedding(env, user);
-  const studio = await env.DB.prepare('SELECT name, phone, upi_id FROM studios WHERE id = ?').bind(w.studio_id).first();
+  const { watermark_v, ...studio } = await env.DB.prepare('SELECT name, phone, upi_id, watermark_v FROM studios WHERE id = ?').bind(w.studio_id).first();
   const a = await accessFor(env, user, w);
   const events = (await eventsWithCrew(env, [w.id])).filter((e) => eventOk(a, e.id));
   const { results: payments } = await env.DB.prepare('SELECT * FROM payments WHERE wedding_id = ? ORDER BY due_date, id').bind(w.id).all();
   const photos = (await photoList(env, w.id)).filter((p) => eventOk(a, p.event_id));
   const { invite_token, ...safe } = w;
-  return json({ wedding: safe, studio, events, payments, photos });
+  return json({ wedding: safe, studio, events, payments, photos, ...wmInfo({ ...w, watermark_v }) });
 }
 async function togglePick(req, env, user, photoId) {
   const w = await clientWedding(env, user);

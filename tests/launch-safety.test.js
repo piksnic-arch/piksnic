@@ -180,6 +180,22 @@ test('uploads keep the untouched original for downloads; the gallery uses the di
   const bytes = new Uint8Array(await dl.arrayBuffer());
   assert.equal(bytes.byteLength, original.byteLength, 'download is the original');
   assert.match(dl.headers.get('content-disposition'), /DSC_0001\.JPG/);
+
+  // A host with downloads gets the original too, but not once a watermark is on: then only the studio does.
+  const sid = db.prepare("SELECT studio_id FROM users WHERE email = 'orig@example.test'").get().studio_id;
+  db.prepare('UPDATE weddings SET gallery_on = 1, gallery_download = 1 WHERE id = ?').run(w.id);
+  const r = await req('/signup', { as: 'h', method: 'POST', data: { role: 'client', name: 'Host', email: 'host@example.test', password: 'first-password-1', event_name: 'Our wedding', event_kind: 'wedding' } });
+  assert.equal(r.status, 201, await r.clone().text());
+  await req(`/weddings/${w.id}`, { as: 'a' }); // opening the project creates its keys
+  const key = db.prepare("SELECT key FROM access_links WHERE wedding_id = ? AND role = 'client' AND revoked_at IS NULL").get(w.id).key;
+  assert.equal((await req('/enter', { as: 'h', method: 'POST', data: { role: 'client', key } })).status, 201);
+  const hostDl = async () => new Uint8Array(await (await req(`/photos/${id}/full?download=1`, { as: 'h' })).arrayBuffer()).byteLength;
+  assert.equal(await hostDl(), original.byteLength, 'host downloads the original');
+  db.prepare('UPDATE studios SET watermark = ?, watermark_v = 1 WHERE id = ?').run(Buffer.from('png'), sid);
+  db.prepare('UPDATE weddings SET wm_on = 1 WHERE id = ?').run(w.id);
+  assert.equal(await hostDl(), row.full_bytes, 'watermark on: host gets the display copy to stamp, never the clean original');
+  const owner = await req(`/photos/${id}/full?download=1`, { as: 'a' });
+  assert.equal((await owner.arrayBuffer()).byteLength, original.byteLength, 'studio still downloads the clean original');
 });
 
 test('background backups copy photos and the database to the backup bucket and purge the 30-day trash', async (t) => {
