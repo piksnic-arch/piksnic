@@ -1,22 +1,32 @@
 // About us (/about): one seamless page over a warm window-light background, same header as the landing page.
 import { landingTop } from './landing.js';
 
-// Brands shown under "100+ Brands We've Worked With": genuine collaborations only. Logo files in public/brands/<id>.svg.
+// Brands shown under "100+ Brands We've Worked With": genuine collaborations only (confirmed by the owner, 29 Nov 2026).
+// Logo files in public/brands/. Kind: m = one-colour logo drawn in white, c = logo in its own colours, a = app icon (own colours, larger).
 const BRANDS = [
-  ['sony', 'Sony'], ['nikon', 'Nikon'], ['fujifilm', 'Fujifilm'], ['panasonic', 'Panasonic Lumix'], ['dji', 'DJI'], ['godox', 'Godox'],
-  ['davinciresolve', 'DaVinci Resolve'], ['leica', 'Leica'], ['red', 'RED'], ['blackmagicdesign', 'Blackmagic Design'], ['porsche', 'Porsche'], ['honda', 'Honda'],
+  ['canon.svg', 'Canon', 'c'], ['sony.svg', 'Sony', 'm'], ['photoshop.svg', 'Photoshop', 'a'], ['nikon.svg', 'Nikon', 'm'], ['fujifilm.svg', 'Fujifilm', 'm'],
+  ['lightroom.svg', 'Lightroom', 'a'], ['dji.svg', 'DJI', 'm'], ['leica.svg', 'Leica', 'm'], ['premierepro.svg', 'Premiere Pro', 'a'],
+  ['panasonic.svg', 'Panasonic Lumix', 'm'], ['sigma.svg', 'Sigma', 'm'], ['davinciresolve.svg', 'DaVinci Resolve', 'm'], ['tamron.svg', 'Tamron', 'c'],
+  ['finalcutpro.png', 'Final Cut Pro', 'a'], ['godox.svg', 'Godox', 'm'], ['hasselblad.svg', 'Hasselblad', 'm'], ['captureone.png', 'Capture One', 'a'],
+  ['profoto.svg', 'Profoto', 'm'], ['red.svg', 'RED', 'm'], ['aftershoot.png', 'Aftershoot', 'c'], ['blackmagicdesign.svg', 'Blackmagic Design', 'm'],
+  ['pixieset.svg', 'Pixieset', 'm'], ['porsche.svg', 'Porsche', 'm'], ['honda.svg', 'Honda', 'm'],
 ];
 // Column drop, in half tiles, giving the staggered skyline.
-const DROP = [1, 2, 1, 0, 1, 2, 1, 2, 1];
+const DROP = [1, 2, 1, 0, 1, 2, 1, 2, 1, 0, 1, 2];
 
 function brandWall(el) {
-  const cols = matchMedia('(max-width:700px)').matches ? 5 : 9;
+  const cols = matchMedia('(max-width:700px)').matches ? 5 : 12;
   const rows = Math.max(3, Math.ceil(BRANDS.length / cols));
-  const tile = ([id, name]) => `<span class="ab-tile" title="${name}"><i style="--logo:url(/brands/${id}.svg)" role="img" aria-label="${name}"></i></span>`;
-  let k = 0;
-  el.innerHTML = Array.from({ length: cols }, (_, c) => `<div class="ab-col" style="--drop:${DROP[c]}">${Array.from({ length: rows }, () => {
-    const b = BRANDS[k++ % BRANDS.length];
-    return k > BRANDS.length ? tile(b).replace('class="ab-tile"', 'class="ab-tile" aria-hidden="true"') : tile(b);
+  const tile = ([file, name, kind], extra) => {
+    const hide = extra ? ' aria-hidden="true"' : '';
+    const logo = kind === 'm' ? `<i style="--logo:url(/brands/${file})" role="img" aria-label="${name}"></i>`
+      : `<img src="/brands/${file}" alt="${extra ? '' : name}" loading="lazy" decoding="async">`;
+    return `<span class="ab-tile ab-${kind}" title="${name}"${hide}>${logo}</span>`;
+  };
+  // Filled row by row, so the best-known brands sit in the clear top rows; spare spots repeat the list.
+  el.innerHTML = Array.from({ length: cols }, (_, c) => `<div class="ab-col" style="--drop:${DROP[c]}">${Array.from({ length: rows }, (_, r) => {
+    const k = r * cols + c;
+    return tile(BRANDS[k % BRANDS.length], k >= BRANDS.length);
   }).join('')}</div>`).join('');
 }
 
