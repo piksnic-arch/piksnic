@@ -18,5 +18,17 @@
   "0017_upload_slots.sql": "61e5fc23bb5d18c58058a7634327eb1db7e52d28a18a1a9dbd24200204a5f96d",
   "0018_google_auth.sql": "4bcb0be562cdbc60bf0330b491ff96076a148dbdc12897456126cecc5da6bb45",
   "0019_access_key_versions.sql": "6e3871acd88ac7f8de55541d1409bcaa662af8ba63db21b18ea22d8cb1de9856",
-  "0020_quotes_imports.sql": "7e7920ecf3c44a1dc3d20f5fff452c164d3791960ea9f61d620d5534c549d9e8"
+  "0020_quotes_imports.sql": "7e7920ecf3c44a1dc3d20f5fff452c164d3791960ea9f61d620d5534c549d9e8",
+  "0021_quote_images.sql": "7389952deb491a7da0f0cecec96854bc2c59f11aed268cd114bd32a5e952f7b9",
+  "0022_event_packages.sql": "0abc24315385379b1a78f91d7aed837643fa7ad9c7b0002e39b496aadfb8fe04",
+  "0023_gallery_videos.sql": "0f011e1f167a1af40e12f2f4f893365ecf69389bbbf32c535226d061882a8e71",
+  "0024_portfolios.sql": "7b9ddf0b9a1da4588b2b84eedb4bf0691efc4586cc7f7c2a3ca4151d1878927d",
+  "0025_site_layouts.sql": "fd50cf5f2fce416339e3e7508abae52cee028ef8ed9cad11a6af9debf5dcb46a",
+  "0026_import_media.sql": "f426df85d5d6e533771bba740b07a982daab8ba72e2c8f8ddcab4f6817884a88",
+  "0027_upload_units.sql": "18058d5e77d51364fc23598690315e95043d3b220f946093cb8b129de95406d5",
+  "0028_launch_safety.sql": "9dcbf6d7077bf239a5252e6766b87e9c339550bc5fd61447083135bbcdeb94a2",
+  "0029_event_cloud.sql": "23f5853597a6aaac39665283ae810b42a6c1fd97d411c9262f37a1c9bab29b1c",
+  "0030_live_upload.sql": "61ad51917bc4938dd36bbbc44b584a26acd07ed8733e5a91d3cce9ebe1ceede6",
+  "0031_event_cloud_live.sql": "9d18bb06ba144a762105db43b4788b1887c66a5d8fbf5e1f47f8f5a75adc9e10",
+  "0032_direct_uploads.sql": "63433e48d48cc169025ecd025aebba60cc2fc95cfbb17b5d0e3a297c2a70ee6c"
 }
