@@ -17,3 +17,4 @@ backups/
 *.key
 .live-test-dist
 relay/spool
+fastup-dist
