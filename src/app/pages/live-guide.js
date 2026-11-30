@@ -10,7 +10,7 @@ export function liveGuidePage(app, session) {
   document.body.className = 'lx-body lv-body';
   document.title = 'Live Camera Upload · piksnic';
   document.querySelector('link[rel=canonical]')?.setAttribute('href', 'https://www.piksnic.com/live-upload');
-  const sample = { host: 'shown in your project’s Live tab', port: 21, ftps: true, user: 'your camera username', pass: 'your camera password' };
+  const sample = { host: 'the address piksnic Camera shows', port: '21 (or as shown in the app)', ftps: false, user: 'your camera username', pass: 'your camera password' };
   app.innerHTML = `
   <div class="lv-page">
     ${landingTop('live', dash)}
@@ -40,17 +40,17 @@ export function liveGuidePage(app, session) {
       </ol>
     </section>
 
-    <div class="lv-ftp" hidden>
+    <div class="lv-ftp">
       <section class="lv-grid">
-        <div class="lv-card"><h3>Camera to cloud</h3><p>Cameras with built-in FTP send every shot over FTP or secure FTPS, using the venue Wi-Fi or your phone’s hotspot. No laptop needed.</p></div>
+        <div class="lv-card"><h3>Camera over Wi-Fi</h3><p>Cameras with built-in FTP send every shot over Wi-Fi to the free piksnic Camera app on your laptop, which puts it in the gallery within seconds. No cable, no card swapping.</p></div>
         <div class="lv-card"><h3>A private login per camera</h3><p>Each project gets its own camera logins, one per camera or second shooter. Turn one off at any time.</p></div>
       </section>
     <section class="lv-sec" id="setup">
       <h2>Set up your camera</h2>
-      <p class="lv-sub">In piksnic, open a project → <b>Live</b> → <b>Add camera login</b>. Then enter the server, username and password in the camera:</p>
+      <p class="lv-sub">1. Download piksnic Camera for <a href="/downloads/piksnic-camera-windows.exe" download>Windows</a>, <a href="/downloads/piksnic-camera-mac.zip" download>Mac</a> or <a href="/downloads/piksnic-camera-linux.zip" download>Linux</a> and open it (on a Mac: right-click “piksnic Camera” → Open the first time). 2. Put the camera and laptop on the same Wi-Fi, or the laptop’s hotspot. 3. In piksnic, open a project → <b>Live</b> → <b>Add camera login</b>. Then enter the server and port the app shows, and the username and password, in the camera:</p>
       <div class="lv-setup">${SETUP.map((s) => `<div class="lv-card"><h3>${s.brand}</h3><ol>${s.steps.map((t) => `<li>${esc(fillStep(t, sample))}</li>`).join('')}</ol></div>`).join('')}</div>
       <ul class="lv-tips">${TIPS.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
-      <p class="lv-sub">Menu names vary slightly between models and firmware versions. If FTPS asks for a root certificate, load the ISRG Root X1 certificate (from letsencrypt.org) onto the camera, or use FTP.</p>
+      <p class="lv-sub">Menu names vary slightly between models and firmware versions. Use plain FTP with secure/FTPS off: the photos only travel over your own Wi-Fi to the laptop, which sends them to piksnic over HTTPS.</p>
     </section>
 
     <section class="lv-sec" id="cameras">
@@ -70,6 +70,4 @@ export function liveGuidePage(app, session) {
       <a href="mailto:support@piksnic.com">Contact</a>
     </footer>
   </div>`;
-  // Direct camera-to-cloud (FTP) sections only show once the camera server is switched on.
-  fetch('/api/live/config').then((r) => r.json()).then((c) => { if (c.ready) app.querySelector('.lv-ftp')?.removeAttribute('hidden'); }).catch(() => {});
 }

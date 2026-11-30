@@ -18,3 +18,4 @@ backups/
 .live-test-dist
 relay/spool
 fastup-dist
+public/downloads/

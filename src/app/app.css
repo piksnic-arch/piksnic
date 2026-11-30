@@ -1618,3 +1618,4 @@ body.glass .dash-main.enter>.pad,body.glass .couple>.pad{animation:cardin var(--
 .g-share{margin-top:14px}
 .g-share label.disabled{opacity:.5;pointer-events:none}
 @media (max-width:640px){.ecp-stats{grid-template-columns:1fr 1fr}.ecp-stats div:last-child{grid-column:1/-1}.ecp-foot .btns{width:100%}.ecp-foot .btn{flex:1}}
+.live-app-steps{list-style:decimal;padding-left:20px;margin:10px 0 4px;display:grid;gap:8px;line-height:1.5}

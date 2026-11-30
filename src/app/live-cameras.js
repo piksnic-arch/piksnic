@@ -52,10 +52,11 @@ export const SETUP = [
 ];
 
 export const TIPS = [
-  'No laptop needed: the camera joins the venue Wi-Fi or a phone hotspot and sends each photo as you shoot.',
+  'Camera and laptop must be on the same Wi-Fi. No venue Wi-Fi? Turn on the laptop’s hotspot and join it from the camera; the laptop stays online through its other connection or a phone (USB tethering).',
+  'Keep piksnic Camera open and the laptop awake. If the internet drops, photos wait on the laptop and go up by themselves later.',
   'Send JPEG files. RAW and video files are skipped (RAW+JPEG works: only the JPEG is sent).',
   'Over mobile data, a medium-size JPEG arrives faster than a full-size one.',
-  'If the signal drops, the camera and piksnic both retry. A photo sent twice is stored once.',
+  'If the signal drops, the camera and the app both retry. A photo sent twice is stored once.',
   'Use one camera login per camera or second shooter, so you can see who sent what and turn one off.',
 ];
 

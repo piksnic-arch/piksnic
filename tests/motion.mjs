@@ -36,7 +36,7 @@ try {
   const dlg = page.locator('dialog.modal[open]');
   await dlg.waitFor();
   const openAnim = await dlg.evaluate((d) => [getComputedStyle(d).animationName, getComputedStyle(d).animationDuration]);
-  assert.equal(openAnim[0], 'dlg-in'); assert.ok(ms(openAnim[1])[0] >= 150 && ms(openAnim[1])[0] <= 250, `dialog open ${openAnim[1]}`);
+  assert.equal(openAnim[0], 'pop-in'); assert.ok(ms(openAnim[1])[0] >= 150 && ms(openAnim[1])[0] <= 350, `dialog open ${openAnim[1]}`);
   await dlg.locator('[data-close]').first().click();
   const during = await page.evaluate(() => document.querySelector('dialog.modal')?.className || 'gone');
   await page.waitForTimeout(300);

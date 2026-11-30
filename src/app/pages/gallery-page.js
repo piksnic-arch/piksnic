@@ -222,7 +222,28 @@ export async function galleryPage(app, token) {
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('resize', onResize);
   const offWm = wmDownloads(document.body, wm); // single downloads (tiles and viewer) save the watermarked photo
-  cleanup = () => { offWm(); removeEventListener('scroll', onScroll); removeEventListener('resize', onResize); io.disconnect(); cleanup = null; };
+  // Live: photos sent from the camera appear while the gallery is open (checked every 8 s while visible).
+  let lastId = g.photos.reduce((m, p) => Math.max(m, p.id), 0), checking = false;
+  const checkNew = async () => {
+    if (!grid.isConnected) return cleanup?.(); // left the gallery
+    if (checking || document.hidden || document.querySelector('dialog[open]')) return;
+    checking = true;
+    try {
+      const r = await api(`/gallery/${token}/latest`);
+      if (r.last > lastId) {
+        const fresh = await api('/gallery/' + token);
+        const known = new Set(g.photos.map((p) => p.id));
+        const added = fresh.photos.filter((p) => !known.has(p.id));
+        lastId = r.last;
+        if (added.length && (fresh.sections.length !== g.sections.length || !g.photos.length)) { cleanup?.(); return galleryPage(app, token); }
+        if (added.length) { g.photos = fresh.photos; draw(); toast(`${added.length} new photo${added.length === 1 ? '' : 's'} just arrived`); }
+      }
+    } catch { /* offline or access ended: try again later */ } finally { checking = false; }
+  };
+  const liveTimer = setInterval(checkNew, 8000);
+  const onVisible = () => { if (!document.hidden) checkNew(); };
+  document.addEventListener('visibilitychange', onVisible);
+  cleanup = () => { offWm(); clearInterval(liveTimer); document.removeEventListener('visibilitychange', onVisible); removeEventListener('scroll', onScroll); removeEventListener('resize', onResize); io.disconnect(); cleanup = null; };
   window.addEventListener('popstate', () => cleanup?.(), { once: true });
   draw();
 

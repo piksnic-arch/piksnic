@@ -1851,6 +1851,16 @@ async function galleryView(env, user, token) {
     client, picks, picks_sent: client ? !!w.picks_submitted_at : false, guest_link: !a.owner && a.search ? '/g/' + w.guest_code : '',
   });
 }
+// Open galleries ask every few seconds whether photos arrived (live camera upload): one indexed row, no photo list.
+async function galleryLatest(env, user, token) {
+  const w = await env.DB.prepare('SELECT * FROM weddings WHERE gallery_token = ?').bind(token).first();
+  need(w, 404, 'Gallery not found');
+  need(user, 401, 'This gallery is private. Please log in to see it.');
+  const a = await accessFor(env, user, w);
+  need(a && (a.owner || a.view) && (a.owner || w.gallery_on), 403, "You don't have access to this gallery yet");
+  const row = await env.DB.prepare('SELECT MAX(id) AS last FROM photos WHERE wedding_id = ?').bind(w.id).first();
+  return json({ last: row?.last || 0 }, 200, { 'cache-control': 'no-store' });
+}
 // The client sends their favourites from the gallery (client link carries the private key).
 async function gallerySendPicks(req, env, user, token) {
   const b = await body(req);
@@ -2234,6 +2244,7 @@ async function api(req, env, url, ctx) {
   if ((r = p.match(/^\/photos\/(\d+)\/(full|thumb)$/)) && m === 'GET') return servePhoto(req, env, viewer, +r[1], r[2], url, ctx);
 
   if ((r = p.match(/^\/gallery\/([a-f0-9]{24})$/)) && m === 'GET') return galleryView(env, viewer, r[1]);
+  if ((r = p.match(/^\/gallery\/([a-f0-9]{24})\/latest$/)) && m === 'GET') return galleryLatest(env, viewer, r[1]);
   if (p === '/enter' && m === 'POST') return enterWithKey(req, env);
   if ((r = p.match(/^\/access-visitors\/(\d+)$/)) && m === 'PATCH') return updateVisitor(req, env, user, +r[1]);
   if ((r = p.match(/^\/weddings\/(\d+)\/keys$/)) && m === 'POST') return generateKey(req, env, user, +r[1]);

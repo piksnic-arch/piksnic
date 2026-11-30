@@ -164,15 +164,15 @@ export async function liveTab(el, d) {
   el.innerHTML = `
   <div class="live-lock" hidden></div>
   <div class="stats live-stats"></div>
-  <div class="${data.config.ready ? 'cards2 ' : ''}live-cards">
+  <div class="cards2 live-cards">
     <section class="card live-folder">
       <h3>Live camera sync</h3>
       <p class="muted">Shoot tethered (camera connected to your laptop by cable or the camera maker’s Wi-Fi app) or copy cards into a folder. piksnic uploads each new photo from that folder within seconds: sharp 4K copies first, originals after, faces found in the background. Keep this browser open while you shoot.</p>
       <div class="live-sync"></div>
     </section>
-    <section class="card live-ftp" ${data.config.ready ? '' : 'hidden'}>
-      <h3>Camera to cloud <span class="badge">FTP · FTPS</span></h3>
-      <p class="muted">The camera sends every photo as you shoot, over the venue Wi-Fi or your phone’s hotspot. No laptop needed. Make one login per camera.</p>
+    <section class="card live-ftp">
+      <h3>Camera over Wi-Fi <span class="badge">FTP</span></h3>
+      <p class="muted">${data.config.ready ? 'The camera sends every photo as you shoot, over the venue Wi-Fi or your phone’s hotspot. No laptop needed.' : 'Cameras with built-in FTP send every photo as you shoot to the free piksnic Camera app on your laptop (same Wi-Fi or the laptop’s hotspot), which puts it in the gallery within seconds.'} Make one login per camera.</p>
       <div class="live-server"></div>
       <div class="live-sources"></div>
       <button class="btn dark sm" data-add-source>Add camera login</button>
@@ -182,7 +182,7 @@ export async function liveTab(el, d) {
     <div class="live-head"><h3>Live feed</h3><span class="small muted live-faces"></span></div>
     <div class="live-feed"></div>
   </section>
-  <section class="card live-guide" ${data.config.ready ? '' : 'hidden'}>
+  <section class="card live-guide">
     <div class="live-head"><h3>Camera setup</h3><a class="link small" href="/live-upload" target="_blank" rel="noopener">Full guide and compatible cameras</a></div>
     <nav class="seg live-brands" role="tablist">${SETUP.map((s) => `<button role="tab" data-brand="${s.brand}">${s.brand}</button>`).join('')}</nav>
     <ol class="live-steps"></ol>
@@ -211,7 +211,10 @@ export async function liveTab(el, d) {
           <span>Port</span><b>${c.port}</b><span></span>
           <span>Protocol</span><b>${c.ftps ? 'FTPS (explicit TLS) or FTP' : 'FTP'}</b><span></span>
           <span>Passive mode</span><b>On</b><span></span><span>Folder</span><b>/ (leave empty)</b><span></span></div>`
-      : `<p class="note">Direct camera upload is being switched on for piksnic. You can make camera logins now; meanwhile use desktop folder sync.</p>`;
+      : `<ol class="small live-app-steps">
+          <li>Download <b>piksnic Camera</b> on the laptop: <a class="link" href="/downloads/piksnic-camera-windows.exe" download>Windows</a> · <a class="link" href="/downloads/piksnic-camera-mac.zip" download>Mac</a> · <a class="link" href="/downloads/piksnic-camera-linux.zip" download>Linux</a>. Open it and allow it on private networks if asked.</li>
+          <li>Put the camera and laptop on the same Wi-Fi (or the laptop’s hotspot). Keep the app open and the laptop online.</li>
+          <li>In the camera’s FTP settings enter the <b>Server</b> and <b>Port</b> the app shows, Passive mode On, Secure/FTPS Off, and a camera login below.</li></ol>`;
   }
   function renderSources() {
     const box = el.querySelector('.live-sources');
@@ -232,7 +235,8 @@ export async function liveTab(el, d) {
     const s = first(), c = cfg();
     const set = SETUP.find((x) => x.brand === brand) || SETUP[0];
     el.querySelectorAll('[data-brand]').forEach((b) => { b.classList.toggle('on', b.dataset.brand === set.brand); b.setAttribute('aria-selected', b.dataset.brand === set.brand); });
-    el.querySelector('.live-steps').innerHTML = set.steps.map((t) => `<li>${esc(fillStep(t, { host: c.host, port: c.port, ftps: c.ftps, user: s?.username, pass: s?.password }))}</li>`).join('');
+    const at = c.ready ? { host: c.host, port: c.port, ftps: c.ftps } : { host: 'the address piksnic Camera shows', port: 'shown in the app (21)', ftps: false };
+    el.querySelector('.live-steps').innerHTML = set.steps.map((t) => `<li>${esc(fillStep(t, { ...at, user: s?.username, pass: s?.password }))}</li>`).join('');
   }
   function renderSync() {
     const box = el.querySelector('.live-sync');
@@ -311,7 +315,7 @@ export async function liveTab(el, d) {
     }
     if (t.dataset.act === 'copyall') {
       const c = cfg();
-      return copyText(`piksnic camera upload (${w.couple} · ${s.label})\nServer: ${c.host || '(being set up)'}\nPort: ${c.port}\nProtocol: ${c.ftps ? 'FTPS (explicit) or FTP' : 'FTP'}\nPassive mode: On\nUsername: ${s.username}\nPassword: ${s.password}`, 'Camera settings copied');
+      return copyText(`piksnic camera upload (${w.couple} · ${s.label})\nServer: ${c.ready ? c.host : 'the address shown in the piksnic Camera app on the laptop'}\nPort: ${c.ready ? c.port : 'shown in the app (usually 21)'}\nProtocol: ${c.ftps ? 'FTPS (explicit) or FTP' : 'FTP'}\nPassive mode: On\nUsername: ${s.username}\nPassword: ${s.password}`, 'Camera settings copied');
     }
     if (t.dataset.act === 'del') {
       if (!(await confirmBox(`Delete the camera login ${s.label}? Photos it already sent stay in the project.`, 'Delete'))) return;
